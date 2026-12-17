@@ -288,6 +288,14 @@
     out.push({ type: 'h3', text: 'Frais et compétence' });
     out.push({ type: 'p', text: 'Le tribunal compétent est celui du lieu de situation de l\'emplacement. Les frais et dépens sont supportés par la partie perdante (art. 700 du Code de procédure civile).' });
 
+    // Conditions particulières (case « Notes / Conditions particulières » du formulaire) : même intitulé et
+    // même place que le bail d'habitation, en fin de dernière section. Un paragraphe par ligne saisie.
+    const conditions = S(c.notes).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (conditions.length) {
+      out.push({ type: 'h3', text: 'Conditions particulières' });
+      conditions.forEach(text => out.push({ type: 'p', text }));
+    }
+
     // ── §16 Signatures (bloc partagé injecté : page-break + cadres) ─────────
     out.push(...signature);
 

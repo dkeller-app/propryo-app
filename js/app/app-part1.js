@@ -1,7 +1,7 @@
 
 // v15.81 — Constante version centralisée (évite désync title/footer/sidebarV4).
 // À bumper UNIQUEMENT ici + dans <title> + <em> footer legacy au boot.
-const IMMOTRACK_VERSION = '15.796';
+const IMMOTRACK_VERSION = '15.797';
 
 // Sync runtime du footer sidebar legacy (l'élément <em>v15.498</em> statique
 // dans le HTML sera écrasé au boot si la constante diffère).
@@ -19122,7 +19122,8 @@ function _bailSigned(bail){ return !!(bail && bail.signatures && bail.signatures
  *  `clauseIrlV`, posé à la signature) : 1 = texte d'origine ; 2 = clause 5.2 révisée ;
  *  3 = 2 + contrat type issu du décret n° 2026-596 (js/core/contrat-type.js) ;
  *  4 = 3 + sous-titre du bail nu selon le bailleur réel (js/core/bail-duree.js).
- *  5 = 4 + clauses de durée, congé et fin corrigées (BAUX-ECHUS, js/core/bail-clauses-fin.js).
+ *  5 = 4 + clauses de durée, congé et fin corrigées (BAUX-ECHUS, js/core/bail-clauses-fin.js) ;
+ *  6 = 5 + conditions particulières imprimées dans le bail garage / stockage.
  *  · signé : celle posée à la signature (absente = signé avant tout changement = 1) ;
  *  · signature à distance EN COURS : celle mémorisée à l'envoi — le PDF final doit reprendre ce
  *    que le locataire a relu ;
@@ -19140,13 +19141,13 @@ function _bailClauseVersion(b){
   if (rs && !['completed', 'expired', 'error'].includes(rs.status)) return _bailClauseVersionNorm(rs.clauseIrlV);
   return 2;
 }
-/** La version portée par une valeur brute (session à distance, staging, popup) : 1 à 5.
+/** La version portée par une valeur brute (session à distance, staging, popup) : 1 à 6.
  *  Même sans module, 3 reste 3 : sinon une finalisation à distance graverait 1 pour de bon. */
 function _bailClauseVersionNorm(v){
   const CT = (typeof window !== 'undefined') ? window.ContratType : null;
   if (CT && typeof CT.normaliserVersionClauses === 'function') return CT.normaliserVersionClauses(v);
   const n = Number(v);
-  return (n === 2 || n === 3 || n === 4 || n === 5) ? n : 1;
+  return (n === 2 || n === 3 || n === 4 || n === 5 || n === 6) ? n : 1;
 }
 /** CONTRAT-TYPE-2026-10 — le bail suit-il le contrat type issu du décret n° 2026-596 ? */
 function _bailContratType2026(b){ return _bailClauseVersion(b) >= 3; }
@@ -19587,7 +19588,9 @@ function buildBailStructure(bail, log, ref, ent, locs) {
         // DDT annexé — statut RÉEL de l'ERP d'après le plan figé à la signature (sinon texte historique).
         //   Plan sans ligne ERP (plan de repli) → « Non joint » : jamais « Joint » par défaut sous un plan.
         erpAnnexeTxt: (() => { const p = bail.annexesDdt; if (!(p && Array.isArray(p.items))) return ''; const it = p.items.find(x => x.key === 'erp'); return it ? _ddtItemTxt(it) : 'Non joint'; })(),
-        plusieursLocataires: locs.length >= 2
+        plusieursLocataires: locs.length >= 2,
+        // Version de clauses ≤ 5 (bail déjà signé ou envoyé à signer) : la case n'était pas imprimée, rien n'est ajouté.
+        notes: _bailClauseVersion(bail) >= 6 ? S(bail.notes || '') : ''
       },
       blocks: {
         header: headerBlocks,
