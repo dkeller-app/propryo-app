@@ -1,7 +1,7 @@
 
 // v15.81 — Constante version centralisée (évite désync title/footer/sidebarV4).
 // À bumper UNIQUEMENT ici + dans <title> + <em> footer legacy au boot.
-const IMMOTRACK_VERSION = '15.797';
+const IMMOTRACK_VERSION = '15.798';
 
 // Sync runtime du footer sidebar legacy (l'élément <em>v15.498</em> statique
 // dans le HTML sera écrasé au boot si la constante diffère).
@@ -17555,6 +17555,7 @@ function _toggleGarageSection(type) {
   const diag = el('bp-diag');
   if (diag) diag.style.display = isGarage ? 'none' : '';
   if (isGarage) { try { _garageToggleIndex(); } catch(e) {} }
+  _libelleAdrLoc(isGarage);
 }
 
 /* Affiche la ligne indice seulement si la clause d'indexation est cochée. */
@@ -17881,15 +17882,28 @@ function renderBailLocs(locs) {
       <!-- v13.23 BAIL-LOC-ADR-PREC : adresse précédente par locataire + checkbox "même adresse" pour locs > 0 -->
       ${i>0?`<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--t2);cursor:pointer;margin:6px 0">
         <input type="checkbox" class="loc-adr-prec-same" data-i="${i}" ${l.adressePrecedenteSameAsFirst!==false&&!l.adressePrecedente?'checked':''} onchange="_toggleLocAdrPrecSame(${i})">
-        Même adresse précédente que le locataire 1
+        <span class="loc-adr-same-lbl">Même adresse précédente que le locataire 1</span>
       </label>`:''}
       <div class="fg" id="loc-adr-prec-wrap-${i}">
-        <label>Adresse précédente <span class="mu sm">(avant entrée dans le logement)</span></label>
+        <label class="loc-adr-lbl">Adresse précédente <span class="mu sm">(avant entrée dans le logement)</span></label>
         <input class="inp loc-adr-prec" data-i="${i}" value="${escHtml(l.adressePrecedente||'')}" placeholder="Adresse complète avant le présent bail">
       </div>
     </div>`).join('');
   // Sync initial visibilité des wrap "même adresse"
   for(let i=1;i<locs.length;i++) _toggleLocAdrPrecSame(i);
+  _libelleAdrLoc(v('b-type') === 'garage');
+}
+
+/* Bail garage / stockage : le locataire n'habite pas les lieux loués, c'est son adresse ACTUELLE qui est
+   demandée (imprimée « demeurant … » dans le contrat). Autres baux : adresse avant l'entrée. */
+function _libelleAdrLoc(isGarage) {
+  document.querySelectorAll('#b-locs-list .loc-adr-lbl').forEach(e => {
+    e.innerHTML = isGarage ? 'Adresse actuelle <span class="mu sm">(domicile)</span>'
+                           : 'Adresse précédente <span class="mu sm">(avant entrée dans le logement)</span>'; });
+  document.querySelectorAll('#b-locs-list .loc-adr-prec').forEach(e => {
+    e.placeholder = isGarage ? 'Adresse complète du domicile' : 'Adresse complète avant le présent bail'; });
+  document.querySelectorAll('#b-locs-list .loc-adr-same-lbl').forEach(e => {
+    e.textContent = isGarage ? 'Même adresse que le locataire 1' : 'Même adresse précédente que le locataire 1'; });
 }
 
 /* v13.23 BAIL-LOC-ADR-PREC : si checkbox "même adresse" cochée, on cache + désactive
@@ -19123,7 +19137,8 @@ function _bailSigned(bail){ return !!(bail && bail.signatures && bail.signatures
  *  3 = 2 + contrat type issu du décret n° 2026-596 (js/core/contrat-type.js) ;
  *  4 = 3 + sous-titre du bail nu selon le bailleur réel (js/core/bail-duree.js).
  *  5 = 4 + clauses de durée, congé et fin corrigées (BAUX-ECHUS, js/core/bail-clauses-fin.js) ;
- *  6 = 5 + conditions particulières imprimées dans le bail garage / stockage.
+ *  6 = 5 + conditions particulières imprimées dans le bail garage / stockage ;
+ *  7 = 6 + bail garage / stockage : adresse actuelle des locataires, un original par partie, mots du local.
  *  · signé : celle posée à la signature (absente = signé avant tout changement = 1) ;
  *  · signature à distance EN COURS : celle mémorisée à l'envoi — le PDF final doit reprendre ce
  *    que le locataire a relu ;
@@ -19141,13 +19156,13 @@ function _bailClauseVersion(b){
   if (rs && !['completed', 'expired', 'error'].includes(rs.status)) return _bailClauseVersionNorm(rs.clauseIrlV);
   return 2;
 }
-/** La version portée par une valeur brute (session à distance, staging, popup) : 1 à 6.
+/** La version portée par une valeur brute (session à distance, staging, popup) : 1 à 7.
  *  Même sans module, 3 reste 3 : sinon une finalisation à distance graverait 1 pour de bon. */
 function _bailClauseVersionNorm(v){
   const CT = (typeof window !== 'undefined') ? window.ContratType : null;
   if (CT && typeof CT.normaliserVersionClauses === 'function') return CT.normaliserVersionClauses(v);
   const n = Number(v);
-  return (n === 2 || n === 3 || n === 4 || n === 5 || n === 6) ? n : 1;
+  return (n === 2 || n === 3 || n === 4 || n === 5 || n === 6 || n === 7) ? n : 1;
 }
 /** CONTRAT-TYPE-2026-10 — le bail suit-il le contrat type issu du décret n° 2026-596 ? */
 function _bailContratType2026(b){ return _bailClauseVersion(b) >= 3; }
@@ -19396,7 +19411,11 @@ function buildBailStructure(bail, log, ref, ent, locs) {
     : numFiscalRaw;
 
   // Helpers couverture : section locataires détail + garants
-  const locsDetailBlocks = locs.map(l => {
+  // Bail garage / stockage (clauses v7) : on n'habite pas les lieux loués, l'adresse de chaque locataire est
+  // son domicile ACTUEL (« demeurant »). Version ≤ 6 et baux d'habitation : formule d'origine.
+  const _garV7 = isGarage && !!window.BailGarage && _bailClauseVersion(bail) >= 7;
+  const _garDom = _garV7 ? window.BailGarage.garageDomiciles(locs, bail.locDomicile, bail.adrLoc) : null;
+  const locsDetailBlocks = locs.map((l, i) => {
     const civ  = l.civilite ? l.civilite + ' ' : '';
     const nee  = l.civilite==='Mme' ? 'née' : l.civilite==='M.' ? 'né' : 'né(e)';
     const dom  = l.civilite==='Mme' ? 'domiciliée' : l.civilite==='M.' ? 'domicilié' : 'domicilié(e)';
@@ -19409,7 +19428,7 @@ function buildBailStructure(bail, log, ref, ent, locs) {
     // si renseignée (mention "moins de 18 mois").
     let _identitySuffix = '';
     if (l.lieuNaiss) _identitySuffix = ' à ' + l.lieuNaiss;
-    return { type:'p', text: `${civ}${l.nom||'–'}${l.ddn?', '+nee+' le '+fd2(l.ddn):''}${_identitySuffix}${_adrPrec?' — précédemment domicilié : '+_adrPrec:''}.` };
+    return { type:'p', text: `${civ}${l.nom||'–'}${l.ddn?', '+nee+' le '+fd2(l.ddn):''}${_identitySuffix}${_garDom ? (_garDom.adresses[i] ? ', demeurant '+_garDom.adresses[i] : '') : (_adrPrec?' — précédemment domicilié : '+_adrPrec:'')}.` };
   });
 
   const garantBlocks = [];
@@ -19485,10 +19504,11 @@ function buildBailStructure(bail, log, ref, ent, locs) {
     ...mandataireBlocks,
     { type:'h3', text: locs.length >= 2 ? 'Les Locataires' : 'Le Locataire' },
     ...locsDetailBlocks,
-    ...(locs.length >= 2 ? [
+    // Bail garage v7 : la solidarité est stipulée une seule fois, au § 15 (art. 1310 du Code civil).
+    ...(locs.length >= 2 && !_garV7 ? [
       { type:'p-italic-note', text:'En cas de pluralité de locataires, ceux-ci sont engagés solidairement pour tout ce qui concerne les obligations découlant du présent bail.' }
     ] : []),
-    { type:'p-italic-note', text:'Ci-après désigné(s) « le LOCATAIRE » d\'autre part,' },
+    { type:'p-italic-note', text: _garV7 ? (locs.length >= 2 ? 'Ci-après désignés ensemble « le LOCATAIRE ».' : 'Ci-après « le LOCATAIRE ».') : 'Ci-après désigné(s) « le LOCATAIRE » d\'autre part,' },
     ...garantBlocks
   ];
 
@@ -19590,12 +19610,15 @@ function buildBailStructure(bail, log, ref, ent, locs) {
         erpAnnexeTxt: (() => { const p = bail.annexesDdt; if (!(p && Array.isArray(p.items))) return ''; const it = p.items.find(x => x.key === 'erp'); return it ? _ddtItemTxt(it) : 'Non joint'; })(),
         plusieursLocataires: locs.length >= 2,
         // Version de clauses ≤ 5 (bail déjà signé ou envoyé à signer) : la case n'était pas imprimée, rien n'est ajouté.
-        notes: _bailClauseVersion(bail) >= 6 ? S(bail.notes || '') : ''
+        notes: _bailClauseVersion(bail) >= 6 ? S(bail.notes || '') : '',
+        versionClauses: _bailClauseVersion(bail),
+        bailleurPhysique: isPersoPhysique,
+        domicilesDansIdentite: !!(_garDom && _garDom.dansIdentite)
       },
       blocks: {
         header: headerBlocks,
         identity: identityBlocks,
-        signature: _buildSigBlocks(window.BailGarage.GARAGE_SIGNATURE_SECTION_NO || 16, window.BailGarage.GARAGE_NB_EXEMPLAIRES || 2)
+        signature: _buildSigBlocks(window.BailGarage.GARAGE_SIGNATURE_SECTION_NO || 16, _garV7 ? window.BailGarage.garageNbExemplaires(locs.length) : (window.BailGarage.GARAGE_NB_EXEMPLAIRES || 2))
       }
     });
   }
@@ -22221,7 +22244,7 @@ function previewBailData(bail, log, ref, opts) {
     +  'var _trigPagesByKind={};'
     +  'for(var i=0;i<_BAIL_STRUCTURE.length;i++){'
     +    'var item=_BAIL_STRUCTURE[i];'
-    +    'y=PDF_NATIVE.newPageIfNeeded(pdf,y,item.type==="table"?40:15);'
+    +    'y=PDF_NATIVE.newPageIfNeeded(pdf,y,item.garde||(item.type==="table"?40:15));'
     +    'if(item.type==="h1"){y=PDF_NATIVE.drawTitle(pdf,1,item.text,x,y);}'
     +    'else if(item.type==="h2"){y=PDF_NATIVE.drawTitle(pdf,2,item.text,x,y);}'
     +    'else if(item.type==="h3"){y=PDF_NATIVE.drawTitle(pdf,3,item.text,x,y);}'
@@ -22381,7 +22404,7 @@ function previewBailData(bail, log, ref, opts) {
        du bas. Permet aux sections courtes (§3 destination, §13 clause pénale,
        etc.) de cohabiter sur la même page A4. Décision approche paraphes :
        reportée à l'utilisateur (1=physique, 2=section, 3=global). */
-    +    'y=PDF_NATIVE.newPageIfNeeded(pdf,y,item.type==="table"?40:15);'
+    +    'y=PDF_NATIVE.newPageIfNeeded(pdf,y,item.garde||(item.type==="table"?40:15));'
     +    'if(item.type==="h1"){y=PDF_NATIVE.drawTitle(pdf,1,item.text,x,y);}'
     +    'else if(item.type==="h2"){y=PDF_NATIVE.drawTitle(pdf,2,item.text,x,y);var _sk=(typeof _sectionKindFromTitle==="function")?_sectionKindFromTitle(item.text):null;if(_sk&&_secPages[_sk]==null)_secPages[_sk]=pdf.internal.getNumberOfPages();}'
     +    'else if(item.type==="h3"){y=PDF_NATIVE.drawTitle(pdf,3,item.text,x,y);}'

@@ -31,17 +31,19 @@
  *       du nu 3 ou 6 ans (art. 10), meublé art. 25-7, préavis art. 25-8 I, mobilité art. 25-14 / 25-15,
  *       clause pénale art. 1231-5, « autre » : louage (C. civ. 1736 à 1740) ;
  *   6 = 5 + conditions particulières imprimées dans le bail garage / stockage (bail-garage.js) — en
- *       version ≤ 5, la case du formulaire n'apparaissait pas dans ce contrat.
+ *       version ≤ 5, la case du formulaire n'apparaissait pas dans ce contrat ;
+ *   7 = 6 + bail garage / stockage : adresse actuelle des locataires (« demeurant »), un original par
+ *       partie, et rédaction propre au local de stockage (ni parking, ni véhicule, ni emplacement).
  * Un bail signé garde la version avec laquelle il a été signé (document ré-affiché à
  * l'identique) ; un brouillon prend la version courante.
  */
 
-export const VERSION_CLAUSES_ACTUELLE = 6;
+export const VERSION_CLAUSES_ACTUELLE = 7;
 
 /** Toute valeur inconnue (absente, corrompue) = texte d'origine : jamais d'invention de version. */
 export function normaliserVersionClauses(v) {
   const n = Number(v);
-  return (n === 2 || n === 3 || n === 4 || n === 5 || n === 6) ? n : 1;
+  return (n === 2 || n === 3 || n === 4 || n === 5 || n === 6 || n === 7) ? n : 1;
 }
 
 /**

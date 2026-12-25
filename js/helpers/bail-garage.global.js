@@ -85,8 +85,64 @@
 
   /** Numéro de la section « Signatures » dans le bail garage (le résidentiel est §18). */
   const GARAGE_SIGNATURE_SECTION_NO = 16;
-  /** Nombre d'exemplaires originaux (bailleur + locataire). */
+  /** Nombre d'exemplaires originaux imprimé jusqu'à la version de clauses 6 (bailleur + locataire). */
   const GARAGE_NB_EXEMPLAIRES = 2;
+  /** Un original par partie : le bailleur et chaque locataire (version de clauses 7). */
+  function garageNbExemplaires(nbLocataires) {
+    return 1 + Math.max(1, Number(nbLocataires) || 0);
+  }
+
+  /**
+   * Adresse ACTUELLE de chaque locataire (« demeurant … »). On n'habite pas un garage ni un local de
+   * stockage : l'adresse saisie par locataire est son domicile, pas une adresse « précédente ».
+   * Le champ « Adresse du locataire (domicile) » du bail fait foi s'il dit autre chose ; à plusieurs, il
+   * ne peut pas être attribué à l'un d'eux : l'identité reste alors sans adresse (ligne à part dans le contrat).
+   * @returns {{adresses: string[], dansIdentite: boolean}} dansIdentite = chaque locataire a son adresse
+   */
+  function garageDomiciles(locs, locDomicile, adrLegacy) {
+    const net = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    const L = Array.isArray(locs) ? locs : [];
+    const dom = net(locDomicile);
+    let adresses = L.map((l, i) => net(l && (l.adressePrecedente || l.adrLoc)) || (i === 0 ? net(adrLegacy) : ''));
+    if (dom && L.length === 1) adresses = [dom];
+    else if (dom && !adresses.every(a => a && dom.toLowerCase().includes(a.toLowerCase()))) adresses = L.map(() => '');
+    return { adresses, dansIdentite: adresses.length > 0 && adresses.every(Boolean) };
+  }
+
+  // Rédaction propre à la nature louée (version de clauses 7). Le corps du contrat est écrit pour un
+  // emplacement de parking ; ces formules-là sont remplacées pour un local de stockage et, pour ce qui est
+  // du « parking », pour un garage individuel. S'applique aux phrases du modèle, jamais aux textes saisis.
+  const MOTS_HORS_PARKING = Object.freeze([
+    ['charges liées à l\'usage des parties communes du parking (électricité de l\'éclairage, nettoyage, entretien de la porte d\'accès et de la ventilation)',
+      'charges liées à l\'usage des lieux loués et des parties communes de l\'immeuble (notamment électricité, nettoyage et entretien)'],
+    ['respecte le règlement de copropriété et le règlement intérieur du parking',
+      'respecte, lorsqu\'ils existent, le règlement de copropriété et le règlement intérieur de l\'immeuble']
+  ]);
+  const MOTS_STOCKAGE = Object.freeze([
+    ['l\'assurance de son véhicule et des biens entreposés', 'l\'assurance des biens qu\'il entrepose'],
+    ['d\'un emplacement de stationnement ou de remisage', 'd\'un local de stockage'],
+    ['dans l\'emplacement, qui n\'est pas un local à usage d\'habitation', 'dans le local, qui n\'est pas destiné à l\'habitation'],
+    ['lors de la remise du moyen d\'accès (entrée) et lors de sa restitution (sortie)', 'lors de la remise des clés (entrée) et lors de leur restitution (sortie)'],
+    ['du moyen d\'accès', 'des clés'],
+    ['remet l\'ensemble des moyens d\'accès (clés, badge, télécommande)', 'remet l\'ensemble des clés'],
+    ['de l\'emplacement', 'du local'],
+    ['à l\'emplacement', 'au local'],
+    ['un emplacement', 'un local'],
+    ['l\'emplacement', 'le local'],
+    ['L\'emplacement', 'Le local']
+  ]);
+  function motsSelonNature(blocs, nature, saisi) {
+    const mots = nature === 'stockage' ? MOTS_HORS_PARKING.concat(MOTS_STOCKAGE) : nature === 'garage' ? MOTS_HORS_PARKING : [];
+    const t = s => mots.reduce((r, [avant, apres]) => r.split(avant).join(apres), s);
+    return blocs.map(b => {
+      if (b === saisi) return b;
+      const o = Object.assign({}, b);
+      if (typeof o.text === 'string') o.text = t(o.text);
+      if (o.items) o.items = o.items.map(t);
+      if (o.segments) o.segments = o.segments.map(s => Object.assign({}, s, { text: t(s.text) }));
+      return o;
+    });
+  }
 
   /**
    * Construit la structure complète du bail garage.
@@ -105,6 +161,11 @@
     const signature = Array.isArray(B.signature) ? B.signature : [];
 
     const nature = resolveGarageNature({ natureEmplacement: c.nature });
+    // Version de clauses 7 : rédaction revue. En dessous (bail signé ou envoyé avant), texte d'origine exact.
+    const v7 = Number(c.versionClauses) >= 7;
+    // Montant en lettres au milieu d'une phrase : pas de majuscule.
+    const lettres = x => v7 ? S(x).charAt(0).toLowerCase() + S(x).slice(1) : S(x);
+    const domicilesEnTete = v7 && !!c.domicilesDansIdentite;
     const S = v => String(v == null ? '' : v);
     const has = v => S(v).trim() !== '' && S(v).trim() !== '–';
 
@@ -153,15 +214,17 @@
     out.push(...identity);
     // Adresse du locataire (domicile) — l'emplacement n'est pas son habitation : on porte son
     // domicile réel s'il est renseigné (le bloc identité injecté ne le contient pas pour un garage).
-    if (has(c.locDomicile)) out.push({ type: 'p', text: `Le LOCATAIRE demeure : ${S(c.locDomicile)}.` });
+    if (has(c.locDomicile) && !domicilesEnTete) out.push({ type: 'p', text: `Le LOCATAIRE demeure : ${S(c.locDomicile)}.` });
+    const debutCorps = out.length;
     out.push({ type: 'p', text: 'IL A ÉTÉ CONVENU ET ARRÊTÉ CE QUI SUIT. Le BAILLEUR donne à bail au LOCATAIRE, qui accepte, l\'emplacement ci-après désigné, aux seules charges et conditions énoncées ci-dessous.' });
 
     // ── §1 Désignation de l'emplacement ─────────────────────────────────────
     out.push({ type: 'h2', text: '1 — Désignation de l\'emplacement loué' });
-    out.push({ type: 'p', text: `Dans un ensemble immobilier situé ${ensemble}, le BAILLEUR loue ${objet}${numTxt}${niveauTxt}${surfTxt}${descTxt}.` });
+    const designation = { type: 'p', text: `Dans un ensemble immobilier situé ${ensemble}, le BAILLEUR loue ${objet}${numTxt}${niveauTxt}${surfTxt}${descTxt}.` };
+    out.push(designation);
     if (has(c.lotCopro)) out.push({ type: 'p', text: `${nature === 'place' ? 'La place' : nature === 'stockage' ? 'Le local' : 'Le box'} constitue le lot n° ${S(c.lotCopro)} de la copropriété (état descriptif de division).` });
     out.push({ type: 'p', text: 'Le LOCATAIRE déclare avoir visité l\'emplacement, en connaître parfaitement l\'état et la consistance, et le prendre dans l\'état où il se trouve au jour de l\'entrée en jouissance.' });
-    out.push({ type: 'p-italic-note', text: 'Aucune surface habitable « loi Carrez », aucun diagnostic logement (DPE, plomb, amiante, électricité, gaz, bruit) ni notice d\'information n\'est requis : l\'emplacement n\'est pas un logement (loi n° 89-462 non applicable). Seul l\'état des risques (ERP) reste dû si l\'adresse est en zone à risque (§ 15).' });
+    out.push({ type: 'p-italic-note', text: (v7 ? 'Aucune mention de surface habitable, aucun' : 'Aucune surface habitable « loi Carrez », aucun') + ' diagnostic logement (DPE, plomb, amiante, électricité, gaz, bruit) ni notice d\'information n\'est requis : l\'emplacement n\'est pas un logement (loi n° 89-462 non applicable). Seul l\'état des risques (ERP) reste dû si l\'adresse est en zone à risque (§ 15).' });
 
     // ── §2 Destination — usage exclusif (clause de sécurité) ────────────────
     out.push({ type: 'h2', text: '2 — Destination — usage exclusif' });
@@ -180,7 +243,7 @@
     const preavisText = has(c.preavisText) ? S(c.preavisText) : 'un (1) mois';
     out.push({ type: 'h2', text: '3 — Durée — Reconduction — Congé' });
     out.push({ type: 'p-mixed', segments: [
-      { text: 'Le présent contrat est conclu pour une durée de ' },
+      { text: 'Le présent contrat est conclu pour une durée ' + (v7 && /^une?\b/i.test(dureeText) ? 'd\'' : 'de ') },
       { text: dureeText, bold: true },
       { text: ' à compter du ' },
       { text: S(c.dateDebut) || '[date]', bold: true },
@@ -189,23 +252,27 @@
       { text: '. La durée est librement fixée entre les parties (art. 1709 du Code civil), la loi n° 89-462 n\'étant pas applicable à la location isolée d\'un emplacement de stationnement ou de remisage.' }
     ] });
     out.push({ type: 'p', text: 'À défaut de congé, le contrat se renouvelle par tacite reconduction pour des périodes successives d\'une durée équivalente.' });
-    out.push({ type: 'p', text: `Chacune des parties peut mettre fin au contrat à tout moment, moyennant un préavis de ${preavisText} notifié par lettre recommandée avec avis de réception ou par tout moyen conférant date certaine. Le congé n'a pas à être motivé.` });
+    out.push({ type: 'p', text: `Chacune des parties peut mettre fin au contrat à tout moment, moyennant un préavis ${v7 && /^une?\b/i.test(preavisText) ? 'd\'' : 'de '}${preavisText} notifié par lettre recommandée avec avis de réception ou par tout moyen conférant date certaine. Le congé n'a pas à être motivé.` });
 
     // ── §4 Loyer et révision ────────────────────────────────────────────────
     out.push({ type: 'h2', text: '4 — Loyer et révision' });
     out.push({ type: 'h3', text: '4.1 — Montant' });
-    out.push({ type: 'p', text: `La présente location est consentie moyennant un loyer mensuel de ${has(c.loyerHCLettres) ? S(c.loyerHCLettres) + ' ' : ''}(${S(c.loyerHC)} €) hors charges, payable d'avance le ${S(c.jourPaiement) || '5'} de chaque mois, par virement sur le compte du BAILLEUR :` });
+    out.push({ type: 'p', text: `La présente location est consentie moyennant un loyer mensuel de ${has(c.loyerHCLettres) ? lettres(c.loyerHCLettres) + ' ' : ''}(${S(c.loyerHC)} €) hors charges, payable d'avance le ${S(c.jourPaiement) || '5'} de chaque mois, par virement sur le compte du BAILLEUR :` });
     out.push({ type: 'table', rows: [
       ['Titulaire', S(c.nomSci) || '–'],
       ['IBAN', S(c.iban) || '–'],
       ['BIC', S(c.bic) || '–']
     ], columnStyles: { 0: { fontStyle: 'bold', fillColor: [240, 240, 240], cellWidth: 55 } } });
-    out.push({ type: 'h3', text: '4.2 — Révision annuelle du loyer' });
+    out.push({ type: 'h3', text: v7 && !(c.indexation || {}).active ? '4.2 — Révision du loyer' : '4.2 — Révision annuelle du loyer' });
     const idx = c.indexation || {};
     if (idx.active) {
       const indice = idx.indice || BAIL_GARAGE_INDEX_DEFAULT;
       out.push({ type: 'p', text: `Le loyer est révisé chaque année à la date anniversaire du contrat selon la variation de l'indice « ${indice} » publié par l'INSEE${has(idx.indiceBase) ? ` (indice de base : ${S(idx.indiceBase)})` : ''}. Formule : nouveau loyer = loyer en cours × (indice de révision ÷ indice du même trimestre de l'année précédente).` });
       out.push({ type: 'p-italic-note', text: 'L\'indice retenu est en relation directe avec l\'objet du contrat (immeuble bâti), conformément à l\'article L. 112-2 du Code monétaire et financier. L\'indice de référence des loyers (IRL), propre au logement, n\'est pas applicable à la présente location.' });
+    } else if (v7) {
+      // Rédaction validée par Didier le 25/12/2026.
+      out.push({ type: 'p', text: 'Le loyer est fixe pendant toute la durée du contrat ; aucune indexation n\'est prévue.' });
+      out.push({ type: 'p', text: 'À chaque échéance, le BAILLEUR peut proposer un nouveau loyer, en prévenant le LOCATAIRE par écrit dans le délai de préavis prévu à l\'article 3. S\'il est accepté, le nouveau loyer est constaté par un avenant signé des parties. À défaut d\'accord, chaque partie peut mettre fin au contrat dans les conditions de l\'article 3.' });
     } else {
       out.push({ type: 'p', text: 'Le loyer est fixe. Il ne varie qu\'à la volonté du BAILLEUR, par avenant ou lors du renouvellement du contrat. Aucune clause d\'indexation n\'est stipulée.' });
     }
@@ -223,7 +290,7 @@
     // ── §6 Dépôt de garantie ────────────────────────────────────────────────
     out.push({ type: 'h2', text: '6 — Dépôt de garantie' });
     if (has(c.dg)) {
-      out.push({ type: 'p', text: `Le LOCATAIRE verse ce jour, à titre de dépôt de garantie, la somme de ${has(c.dgLettres) ? S(c.dgLettres) + ' ' : ''}(${S(c.dg)} €). Ce montant est librement convenu entre les parties (régime hors loi n° 89-462) et ne produit pas d'intérêts. Il est restitué après libération effective de l'emplacement et remise du moyen d'accès, déduction faite des sommes dues et des frais éventuels de remise en état.` });
+      out.push({ type: 'p', text: `Le LOCATAIRE verse ce jour, à titre de dépôt de garantie, la somme de ${has(c.dgLettres) ? lettres(c.dgLettres) + ' ' : ''}(${S(c.dg)} €). Ce montant est librement convenu entre les parties (régime hors loi n° 89-462) et ne produit pas d'intérêts. Il est restitué après libération effective de l'emplacement et remise du moyen d'accès, déduction faite des sommes dues et des frais éventuels de remise en état.` });
     } else {
       out.push({ type: 'p', text: 'Aucun dépôt de garantie n\'est demandé.' });
     }
@@ -235,6 +302,10 @@
       out.push({ type: 'p', text: 'Les obligations du LOCATAIRE sont garanties par un acte de cautionnement solidaire souscrit par un GARANT, établi conformément aux articles 2288 et suivants du Code civil, annexé au présent contrat. Le GARANT s\'engage solidairement, sans bénéfice de discussion ni de division.' });
       out.push({ type: 'p', text: 'L\'acte de caution porte la mention légale (montant garanti en toutes lettres et en chiffres, renonciation aux bénéfices de discussion et de division) exigée à peine de nullité par l\'article 2297 du Code civil.' });
       out.push({ type: 'p-italic-note', text: 'La garantie « Loyers impayés » (GLI) et la garantie Visale ne sont pas mobilisables pour un emplacement loué isolément, ces dispositifs étant réservés à la résidence principale.' });
+    } else if (v7) {
+      // Sans garant, l'article restait absent : le contrat sautait de 6 à 8.
+      out.push({ type: 'h2', text: '7 — Garanties de paiement' });
+      out.push({ type: 'p', text: 'Aucun garant n\'intervient au présent contrat.' });
     }
 
     // ── §8 Assurance et responsabilité ──────────────────────────────────────
@@ -273,12 +344,12 @@
     out.push({ type: 'h2', text: '15 — Dispositions diverses' });
     if (c.plusieursLocataires) {
       out.push({ type: 'h3', text: 'Solidarité' });
-      out.push({ type: 'p', text: 'En cas de pluralité de locataires, ceux-ci sont tenus solidairement et indivisiblement de l\'ensemble des obligations du présent contrat (loyer, charges, remise en état, indemnités), conformément à l\'article 1310 du Code civil.' });
+      out.push({ type: 'p', text: (v7 ? 'Les locataires, désignés ensemble « le LOCATAIRE », sont tenus' : 'En cas de pluralité de locataires, ceux-ci sont tenus') + ' solidairement et indivisiblement de l\'ensemble des obligations du présent contrat (loyer, charges, remise en état, indemnités), conformément à l\'article 1310 du Code civil.' });
     }
     out.push({ type: 'h3', text: 'Tolérance — non-renonciation' });
     out.push({ type: 'p', text: 'Le fait pour le BAILLEUR de tolérer un retard de paiement ou l\'inexécution d\'une obligation ne peut jamais être interprété comme une renonciation à s\'en prévaloir ni comme une modification du contrat.' });
     out.push({ type: 'h3', text: 'Élection de domicile' });
-    out.push({ type: 'p', text: 'Le BAILLEUR fait élection de domicile à son siège ; le LOCATAIRE ' + (has(c.locDomicile) ? 'à son domicile sis ' + S(c.locDomicile) : 'à l\'adresse de l\'emplacement loué') + '. Toute correspondance y est valablement notifiée.' });
+    out.push({ type: 'p', text: 'Le BAILLEUR fait élection de domicile à son ' + (v7 && c.bailleurPhysique ? 'domicile' : 'siège') + ' ; ' + (domicilesEnTete && c.plusieursLocataires ? 'chaque' : 'le') + ' LOCATAIRE ' + (domicilesEnTete ? 'à son domicile indiqué en tête du présent contrat' : has(c.locDomicile) ? 'à son domicile sis ' + S(c.locDomicile) : 'à l\'adresse de l\'emplacement loué') + '. Toute correspondance y est valablement notifiée.' });
     if (c.erpZoneRisque) {
       out.push({ type: 'h3', text: 'État des risques' });
       out.push({ type: 'p', text: 'L\'emplacement étant situé dans une zone couverte par un plan de prévention des risques (ou en zone sismique / radon), un état des risques (art. L. 125-5 du Code de l\'environnement) de moins de six mois est annexé au présent contrat ' + (c.erpAnnexeTxt ? 'selon l\'état détaillé à l\'Annexe 2.' : '(Annexe 2).') });
@@ -286,7 +357,10 @@
     out.push({ type: 'h3', text: 'Protection des données (RGPD)' });
     out.push({ type: 'p', text: 'Les données personnelles collectées sont traitées pour les seuls besoins de l\'exécution du contrat et conservées pendant sa durée augmentée des délais de prescription. Chaque partie dispose d\'un droit d\'accès et de rectification ; toute réclamation peut être portée devant la CNIL (www.cnil.fr).' });
     out.push({ type: 'h3', text: 'Frais et compétence' });
-    out.push({ type: 'p', text: 'Le tribunal compétent est celui du lieu de situation de l\'emplacement. Les frais et dépens sont supportés par la partie perdante (art. 700 du Code de procédure civile).' });
+    out.push({ type: 'p', text: 'Le tribunal compétent est celui du lieu de situation de l\'emplacement. Les frais et dépens sont supportés par la partie perdante (' + (v7 ? 'art. 696 et 700' : 'art. 700') + ' du Code de procédure civile).' });
+
+    // Mots propres à la nature louée : phrases du modèle seulement (désignation = textes saisis, laissée telle quelle).
+    if (v7) out.push(...motsSelonNature(out.splice(debutCorps), nature, designation));
 
     // Conditions particulières (case « Notes / Conditions particulières » du formulaire) : même intitulé et
     // même place que le bail d'habitation, en fin de dernière section. Un paragraphe par ligne saisie.
@@ -304,13 +378,16 @@
     out.push({ type: 'h2', text: 'Annexes' });
     const annexRows = [
       ['1', 'État des lieux simplifié (entrée / sortie)', 'À établir'],
-      ['2', 'État des risques (art. L. 125-5 C. env.)', c.erpAnnexeTxt || (c.erpZoneRisque ? 'Joint (zone à risque)' : 'N/A — hors zone à risque')],
+      ['2', 'État des risques (art. L. 125-5 C. env.)', c.erpAnnexeTxt || (c.erpZoneRisque ? (v7 ? 'À joindre (zone à risque)' : 'Joint (zone à risque)') : 'N/A — hors zone à risque')],
       ['3', 'Acte de cautionnement solidaire', c.hasGarant ? 'Joint' : 'N/A — sans garant']
     ];
     out.push({ type: 'table', headers: ['N°', 'Document', 'Statut'], rows: annexRows, columnStyles: { 0: { halign: 'center', cellWidth: 10 } } });
-    out.push({ type: 'p-italic-note', text: 'Aucune autre annexe : ni dossier de diagnostic technique, ni notice d\'information, ni règlement de copropriété imposé (réservés au bail d\'habitation).' });
+    out.push({ type: 'p-italic-note', text: v7
+      ? 'Aucune autre annexe : les diagnostics et la notice d\'information prévus pour un logement ne s\'appliquent pas à la présente location.'
+      : 'Aucune autre annexe : ni dossier de diagnostic technique, ni notice d\'information, ni règlement de copropriété imposé (réservés au bail d\'habitation).' });
 
-    return out;
+    // Un titre ne reste jamais seul en bas de page : hauteur (mm) réservée au titre et aux lignes qui suivent.
+    return v7 ? out.map(b => b.type === 'h2' ? Object.assign({ garde: 36 }, b) : b.type === 'h3' ? Object.assign({ garde: 26 }, b) : b) : out;
   }
 
   // ─── EXPORT GLOBAL ───────────────────────────────────────────────
@@ -325,6 +402,8 @@
     isGarageIndexationOnByDefault: isGarageIndexationOnByDefault,
     GARAGE_SIGNATURE_SECTION_NO: GARAGE_SIGNATURE_SECTION_NO,
     GARAGE_NB_EXEMPLAIRES: GARAGE_NB_EXEMPLAIRES,
+    garageNbExemplaires: garageNbExemplaires,
+    garageDomiciles: garageDomiciles,
     buildGarageStructure: buildGarageStructure
   };
 })(typeof window !== 'undefined' ? window : globalThis);
