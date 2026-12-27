@@ -12,7 +12,8 @@
 
 export const NUAGE_VERSION = 1
 export const TABLES_EL = Object.freeze(['locataire_acces', 'locataire_documents', 'locataire_messages', 'locataire_signalements'])
-export const RPC_EL = Object.freeze(['el_acces_emettre', 'el_acces_renouveler', 'el_acces_revoquer', 'el_peut_publier'])
+export const RPC_EL = Object.freeze(['el_acces_emettre', 'el_acces_renouveler', 'el_acces_revoquer', 'el_peut_publier',
+  'elc_statuts', 'elc_inviter', 'elc_reinviter', 'elc_signature_poser'])
 export const TABLES_IC = Object.freeze(['artisan_acces', 'artisan_depots', 'locataire_signalements'])
 export const RPC_IC = Object.freeze(['ar_acces_emettre', 'ar_acces_revoquer', 'ar_acces_valider', 'ar_devis_decider'])
 const TOUTES = ['locataire_acces', 'locataire_documents', 'locataire_messages', 'locataire_signalements', 'artisan_acces', 'artisan_depots']
@@ -177,7 +178,10 @@ export function creerNuage(o) {
       if (!RPC_EL.includes(fn)) throw erreur('fonction hors espace locataire')
       const args = a || {}
       if (fn === 'el_peut_publier') return true
-      if (fn === 'el_acces_emettre') {
+      // Comptes locataires (elc_*) : la démo n'a pas de compte réel. Invitation = création de l'accès, relance = renouvellement,
+      // état des comptes = aucun compte, rattachement d'une signature = sans effet ici.
+      if (fn === 'elc_statuts') return []
+      if (fn === 'elc_inviter' || fn === 'el_acces_emettre') {
         const info = o.infoBail ? o.infoBail(args.p_bail_id) : null
         if (!info) throw erreur('el:bail-inconnu')
         const nom = String(args.p_nom || '').trim()
@@ -190,7 +194,8 @@ export function creerNuage(o) {
         T.locataire_acces.push(r); sauver(); return r.id
       }
       const x = parId('locataire_acces', args.p_acces_id); if (!x) throw erreur('el:acces-inconnu')
-      if (fn === 'el_acces_renouveler') Object.assign(x, { emis_le: maintenant(), revoque_le: null, jeton_sha256: args.p_jeton_sha256 || null, derniere_visite: null })
+      if (fn === 'elc_signature_poser') return null
+      if (fn === 'el_acces_renouveler' || fn === 'elc_reinviter') Object.assign(x, { emis_le: maintenant(), revoque_le: null, jeton_sha256: args.p_jeton_sha256 || null, derniere_visite: null })
       else Object.assign(x, { revoque_le: maintenant() })
       sauver(); return null
     },

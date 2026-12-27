@@ -887,7 +887,11 @@ async function boot() {
   // fonctions el_acces_* seulement. Toute la logique vit dans js/app/espace-locataire-app.js (+ module pur
   // js/core/espace-locataire.js). Le jeton du locataire n'arrive jamais ici : seule son empreinte (el_acces_*).
   const _EL_TABLES = ['locataire_acces', 'locataire_documents', 'locataire_messages', 'locataire_signalements']
-  const _EL_RPC = ['el_acces_emettre', 'el_acces_renouveler', 'el_acces_revoquer', 'el_peut_publier']
+  // COMPTES LOCATAIRES (0065-0067) : avec les comptes allumés, l'invitation, sa relance, l'état des comptes et la
+  // signature depuis l'espace passent par les elc_* (même garde SCI côté base). Absents d'ici, ils étaient refusés AVANT
+  // d'atteindre la base : aucun locataire invité, aucun bail à signer dans son espace (essai 26/12).
+  const _EL_RPC = ['el_acces_emettre', 'el_acces_renouveler', 'el_acces_revoquer', 'el_peut_publier',
+    'elc_statuts', 'elc_inviter', 'elc_reinviter', 'elc_signature_poser']
   const _elT = t => { if (!_EL_TABLES.includes(t)) throw new Error('table hors espace locataire') ; return client.from(t) }
   window.__immoEspaceLoc = {
     pret: () => !!(_cloudEspaceId && _makeDetUuid),
