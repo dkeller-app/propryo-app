@@ -371,7 +371,22 @@ async function partagerInvitation(lien, jeton, nom, email, bienLabel, accesId, r
     })
   }
 }
-async function creer(ref, rang) {
+// UN envoi d'invitation à la fois par locataire : chaque nouvelle invitation ANNULE la précédente (lien à usage unique).
+// Essai du 27/12 : double clic + clics rapprochés = 4 invitations en 6 s, seul le dernier e-mail fonctionnait. Pendant un
+// envoi, un nouveau clic ne fait rien ; un renvoi moins d'une minute après le précédent est DEMANDÉ (jamais refusé).
+const _envoisEnCours = new Set(), _dernierEnvoi = new Map()
+async function unEnvoi(cle, f) {
+  if (_envoisEnCours.has(cle)) { toast('Envoi en cours…', 'info', 2500); return }
+  const t = _dernierEnvoi.get(cle)
+  if (t && Date.now() - t < 60000) {
+    const ok = G('confirm2') ? W.confirm2('Une invitation vient de partir (il y a ' + Math.max(1, Math.round((Date.now() - t) / 1000)) + ' s).\n\nEn envoyer une nouvelle annule la précédente : seul le dernier e-mail reçu fonctionnera. Continuer ?') : true
+    if (!ok) return
+  }
+  _envoisEnCours.add(cle)
+  try { const r = await f(); _dernierEnvoi.set(cle, Date.now()); return r } finally { _envoisEnCours.delete(cle) }
+}
+function creer(ref, rang) { return unEnvoi('inv:' + ref + ':' + rang, () => _creer(ref, rang)) }
+async function _creer(ref, rang) {
   const D = db() || {}; const bail = D.baux && D.baux[ref]; const log = logDe(String(ref).split('@@')[0])
   if (!bail) return
   const loc = locatairesDuBail(bail, log)[rang]; if (!loc) return
@@ -385,7 +400,8 @@ async function creer(ref, rang) {
     publierBientot()
   } catch (e) { toast(/el:nom-ambigu/.test(e.message) ? 'Lien non créé : deux colocataires portent le même nom dans le bail ; les distinguer d\'abord.' : 'Lien non créé : bail pas encore enregistré dans le cloud (réessayer dans un instant), droit insuffisant ou connexion perdue.', 'err', 6000) }
 }
-async function renouveler(accesId) {
+function renouveler(accesId) { return unEnvoi('acces:' + accesId, () => _renouveler(accesId)) }
+async function _renouveler(accesId) {
   const x = etat.acces.find((a) => a.id === accesId); if (!x) return
   try {
     const jeton = EL.nouveauJeton(); const h = await EL.empreinteJeton(jeton)
@@ -1085,7 +1101,8 @@ async function preparerSignature(ref, rs) {
   return out
 }
 // « Partager le lien » d'un locataire « compte » : rappel (compte actif) ou nouvelle invitation, jamais le lien /s.
-async function relancerSignature(ref, s, repli) {
+function relancerSignature(ref, s, repli) { return unEnvoi('sig:' + ref + ':' + ((s && (s.sigId || s.nom)) || ''), () => _relancerSignature(ref, s, repli)) }
+async function _relancerSignature(ref, s, repli) {
   try {
     const bail = (db() || {}).baux && db().baux[ref]
     const rs = bail && bail.signatures && bail.signatures.remoteSession
@@ -1133,6 +1150,6 @@ export function demarrer() {
 }
 
 // Exposé pour les tests (fonctions sans effet de bord).
-export const _pourTests = { locatairesDuBail, importerSignalements, rafraichirAccueil, etat, blocHtml, DUREE_LECTURE_ACCES,
+export const _pourTests = { locatairesDuBail, importerSignalements, rafraichirAccueil, etat, blocHtml, DUREE_LECTURE_ACCES, unEnvoi, _dernierEnvoi,
   deposerQuittancesAuto, publierLocation, souhaites, documents, retirer, paramsQuittancesHtml, basculerQuittancesAuto, basculerQuittancesAutoGlobal,
   apresEnregistrement, signatureArgent, demarrer: () => { _demarre = true; _sigArgent = signatureArgent() } }

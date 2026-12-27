@@ -1,7 +1,7 @@
 
 // v15.81 — Constante version centralisée (évite désync title/footer/sidebarV4).
 // À bumper UNIQUEMENT ici + dans <title> + <em> footer legacy au boot.
-const IMMOTRACK_VERSION = '15.800';
+const IMMOTRACK_VERSION = '15.801';
 
 // Sync runtime du footer sidebar legacy (l'élément <em>v15.498</em> statique
 // dans le HTML sera écrasé au boot si la constante diffère).
@@ -5505,9 +5505,31 @@ async function _bsdDdtUpload(key, input) {
 // la note éventuelle en `extra`. avBg = couleur ord+avatar (bailleur violet), emailHidden masque l'email.
 // SECOND FACTEUR SMS (GO 21/10) : mobile d'un signataire À DISTANCE, avec l'avertissement « renseigner le mobile »
 // (jamais bloquant : sans mobile, la signature se fait avec le code e-mail seul, et la preuve le note).
+// Le champ n'apparaît QUE si le relais déclare le SMS actif (/health → signature.sms.actif, lu à l'ouverture du modal) :
+// SMS éteint ou relais muet → pas de champ (il ne servirait à rien). Activé un jour côté relais → il revient seul.
+let _bsdSmsActif = false;
+async function _bsdSmsEtat() {
+  try {
+    const base = (typeof _relayCfg === 'function') ? _relayCfg().base : '';
+    if (!base) return false;
+    const r = await fetch(base + '/health', { cache: 'no-store', credentials: 'omit' });
+    const j = r.ok ? await r.json() : null;
+    return !!(j && j.signature && j.signature.sms && j.signature.sms.actif === true);
+  } catch (_) { return false; }
+}
+// Après lecture : montre le champ des signataires À DISTANCE si le SMS est actif (sinon tout reste caché).
+async function _bsdSmsInit() {
+  _bsdSmsActif = await _bsdSmsEtat();
+  if (!_bsdSmsActif) return;
+  document.querySelectorAll('[id^="bsd-telw-"]').forEach(w => {
+    const m = /^bsd-telw-([bl])-(\d+)$/.exec(w.id); if (!m) return;
+    const modeEl = document.getElementById('bsd-mode-' + m[1] + '-' + m[2]);
+    if (modeEl && modeEl.value === 'dist') w.style.display = '';
+  });
+}
 function _bsdTelHtml(side, i, tel, visible) {
   const ok = !!(window.ImmoTelephone && window.ImmoTelephone.mobileE164(tel));
-  return `<div id="bsd-telw-${side}-${i}"${visible ? '' : ' style="display:none"'}>`
+  return `<div id="bsd-telw-${side}-${i}"${visible && _bsdSmsActif ? '' : ' style="display:none"'}>`
     + `<input class="inp" id="bsd-tel-${side}-${i}" type="tel" inputmode="tel" value="${escHtml(tel || '')}" placeholder="mobile (second code, par SMS)" oninput="_bsdTelMaj('${side}',${i})" style="margin-top:6px">`
     + `<div id="bsd-telnote-${side}-${i}" class="hint" style="font-size:12px;color:var(--t2);margin-top:4px${ok ? ';display:none' : ''}">${_uiIcon('alert', 12)} Renseigner le mobile pour un second facteur (code SMS). Sans mobile, la signature reste possible avec le code e-mail seul.</div></div>`;
 }
@@ -5567,7 +5589,7 @@ function _bsdSetMode(side, i, mode) {
   const email = document.getElementById((side === 'b' ? 'bsd-bemail-' : 'bsd-email-') + i);
   if (email) { email.style.display = (mode === 'dist') ? '' : 'none'; if (mode !== 'dist') email.classList.remove('err'); }
   const telw = document.getElementById('bsd-telw-' + side + '-' + i);
-  if (telw) telw.style.display = (mode === 'dist') ? '' : 'none';
+  if (telw) telw.style.display = (mode === 'dist' && _bsdSmsActif) ? '' : 'none';
   if (side === 'b') {   // co-gérant : note « signe dans l'app » + grisage de la ligne si « ne signe pas »
     const note = document.getElementById('bsd-bnote-' + i);
     if (note) note.style.display = (mode === 'pres') ? '' : 'none';
@@ -6055,6 +6077,7 @@ async function openRemoteSignModal(ref) {
   openM('ov-send-b');
   _bsdVisaleInit(ref); // VISALE-GMBI : rappel non bloquant « activer le cautionnement avant de signer »
   _bsdDdtInit(ref);   // DDT annexé au bail — section « Pièces annexées » (vérifie les fichiers dès l'ouverture)
+  _bsdSmsInit();      // champ « mobile » seulement si le SMS est actif au relais (éteint aujourd'hui)
 }
 
 // VISALE-GMBI — rappel NON BLOQUANT dans « qui signe, et comment ? » : Visale refuse toute caution
