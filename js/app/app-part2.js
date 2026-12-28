@@ -683,14 +683,18 @@ function _buildQuittanceHtml(q, log, ent, bail, opts) {
   // ligne d'identité du bloc, le reste de la phrase suit. Aucun mot n'est retiré ni ajouté.
   const locsData = bail.locataires||(bail.nom?[{nom:bail.nom,ddn:bail.ddn,lieuNaiss:bail.lieuNaiss}]:null);
   let locsHtml = '';
+  // Garage / local : on n'y habite pas — chaque locataire demeure à son domicile (même règle que le contrat).
+  const _estGarage = bail.type === 'garage', _objet = _estGarage ? 'bien' : 'logement';
+  const _dom = _estGarage && window.BailGarage ? window.BailGarage.garageDomiciles(locsData || [], bail.locDomicile, bail.adrLoc).adresses : null;
   if(locsData && locsData.length) {
-    locsHtml = locsData.map(l=>{
+    locsHtml = locsData.map((l,i)=>{
       const civ = l.civilite ? l.civilite+' ' : '';
       let suite = '';
       if(l.ddn) suite += `né${l.civilite==='Mme'?'e':''} le ${fd(l.ddn)}`;
       if(l.lieuNaiss) suite += ` à ${escHtml(l.lieuNaiss)}`;
-      suite += `${suite?', ':''}demeurant ${escHtml(adrBien)}`;
-      return `<span class="pro-qui">${civ}${escHtml(l.nom||'–')}</span><p>${suite}&nbsp;;</p>`;
+      const _adr = _estGarage ? (_dom && _dom[i]) || '' : adrBien;
+      if(_adr) suite += `${suite?', ':''}demeurant ${escHtml(_adr)}`;
+      return `<span class="pro-qui">${civ}${escHtml(l.nom||'–')}</span>${suite?`<p>${suite}&nbsp;;</p>`:''}`;
     }).join('');
   } else {
     locsHtml = `<span class="pro-qui">${escHtml(q.locataire||'–')}</span><p>demeurant ${escHtml(adrBien)}&nbsp;;</p>`;
@@ -754,7 +758,7 @@ ${_docCss()}`;
   <span style="font-size:9.5pt;font-weight:normal">Reçu : <b>${fmt(totalRecu)}</b> sur <b>${fmt(total)}</b> dû — Solde restant : <b style="color:#dc3545">${fmt(solde)}</b></span>
 </div>
 ${enteteHtml}
-${_dt('docActe', `Je, soussigné(e) le Bailleur du logement sis <b>${escHtml(adrBien)}</b>, ${recuLe}, la somme partielle de <b>${fmt(totalRecu)}</b> – <em>${escHtml(totalRecuLettres)}</em> se décomposant comme suit&nbsp;:`)}
+${_dt('docActe', `Je, soussigné(e) le Bailleur du ${_objet} sis <b>${escHtml(adrBien)}</b>, ${recuLe}, la somme partielle de <b>${fmt(totalRecu)}</b> – <em>${escHtml(totalRecuLettres)}</em> se décomposant comme suit&nbsp;:`)}
 ${_dt('docLignes', [
   { lab:'Loyer (partiel)', val: fmt(totalRecu > (q.ch||0) ? totalRecu-(q.ch||0) : totalRecu) },
   totalRecu>(q.hc||0) ? { lab:'Charges (partiel)', val: fmt(totalRecu-(q.hc||0)) } : null,
@@ -783,7 +787,7 @@ ${_dt('docSignzone', [{ sig: _docSigOnly(ent), label: 'Le(s) Bailleur(s)' }])}`;
     ctxDoc = `Période de location ${periodeStr}`;
     html = `
 ${enteteHtml}
-${_dt('docActe', `Je, soussigné(e) le Bailleur du logement sis <b>${escHtml(adrBien)}</b>, ${recuLe}, la somme de <b>${fmt(totalPaye)}</b> – <em>${escHtml(totalLettres)}</em> se décomposant comme suit&nbsp;:`)}
+${_dt('docActe', `Je, soussigné(e) le Bailleur du ${_objet} sis <b>${escHtml(adrBien)}</b>, ${recuLe}, la somme de <b>${fmt(totalPaye)}</b> – <em>${escHtml(totalLettres)}</em> se décomposant comme suit&nbsp;:`)}
 ${_dt('docLignes', [prorataLineHC, prorataLineCH, _remise > 0.005 ? { lab: 'Remise accordée', val: '− ' + fmt(_remise) } : null, { lab:'Total des sommes payées', val: fmt(totalPaye), tot:true }].filter(Boolean))}
 ${_remise > 0.005 ? _dt('docMention', 'Remise accordée : ' + fmt(_remise) + (q.remiseMotif ? ' (' + escHtml(q.remiseMotif) + ')' : '') + '. Le loyer et les charges du bail sont inchangés.') : ''}
 ${prorataMention}
@@ -855,7 +859,7 @@ window._shareQuittanceWithPdf = async function(id) {
   const total = (q.hc||0) + (q.ch||0);
   const adrBien = bail?.adrBien || log?.adr || '';
   const subject = `Quittance de loyer ${q.mois}${adrBien ? ' — ' + adrBien : ''}`;
-  const body = `Quittance de loyer pour la période ${q.mois}.\n\nDétail :\n- Loyer hors charges : ${q.hc||0} €\n- Provisions sur charges : ${q.ch||0} €\n- Total perçu : ${total} €\n\nLa quittance officielle est jointe en PDF.\n\nCordialement,\n${ent?.gerant || ''}${ent?.nom ? '\n' + ent.nom : ''}`;
+  const body = `Quittance de loyer pour la période ${q.mois}.\n\nDétail :\n- Loyer hors charges : ${q.hc||0} €\n- ${typeof window.libelleCharges==='function'?window.libelleCharges(bail,{periode:q.mois,ref:q.logement}):'Charges'} : ${q.ch||0} €\n- Total perçu : ${total} €\n\nLa quittance officielle est jointe en PDF.\n\nCordialement,\n${ent?.gerant || ''}${ent?.nom ? '\n' + ent.nom : ''}`;
 
   // D27 — même sortie que l'EDL : boîte « Enregistrer sous » sur PC, feuille de partage sur
   // téléphone. Une seule fonction (`_pdfSortie`) — le `<a download>` recopié ici a disparu.
@@ -1905,6 +1909,7 @@ function _lyMotifMuet(rev) {
   if (rev.etat === 'trop-jeune') return `Bail de moins d'un an — première révision au ${rev.effetPrevuIso ? fd(rev.effetPrevuIso) : (rev.premiereAnniv ? rev.premiereAnniv.toLocaleDateString('fr-FR') : '–')}`;
   if (rev.etat === 'indice-manquant') return `Indice ${rev.missingKey} pas encore publié par l'INSEE`;
   if (rev.etat === 'mobilite') return 'Bail mobilité — la révision du loyer est interdite pendant le bail';
+  if (rev.etat === 'loyer-fixe') return 'Loyer fixe — le contrat ne prévoit aucune révision';
   if (rev.etat === 'rien-a-reviser') return rev.message || 'Indice déjà appliqué — rien à réviser cette année';
   return '—';
 }
@@ -1914,6 +1919,7 @@ function _lyPastilleMuet(rev) {
   if (rev.etat === 'trop-jeune') return rev.joursAvantEffet != null ? `Dans ${rev.joursAvantEffet} j` : 'Bail < 1 an';
   if (rev.etat === 'indice-manquant') return 'Indice manquant';
   if (rev.etat === 'mobilite') return 'Bail mobilité';
+  if (rev.etat === 'loyer-fixe') return 'Loyer fixe';
   if (rev.etat === 'rien-a-reviser') return 'Rien à réviser';
   return '—';
 }
@@ -2143,7 +2149,8 @@ function _lyRelance(ref) {
   const etat = _loyerEtatLot(ref, (_bR && _bR.debut) ? { bailDebut: _bR.debut } : {});
   const today = (typeof window._loyerTodayLocal === 'function') ? window._loyerTodayLocal() : new Date().toISOString().slice(0, 10);
   const tol = (typeof window._loyerToleranceActive === 'function') ? window._loyerToleranceActive(today) : false;
-  const lignes = window.lignesRelance(etat, { toleranceActive: tol });
+  const lignes = window.lignesRelance(etat, { toleranceActive: tol,
+    libCharges: m => typeof window.libelleCharges==='function' ? window.libelleCharges(_bR, { periode: m, ref }) : '' });
   if (!lignes.length) { showToast('Rien à réclamer — ce lot est à jour', 'info'); return; }
   // R0-C C1 — avertissement, jamais bloquant : un versement d'avant la date d'achat est peut-être ce terme.
   const _av = _lyAVerifierTexte(etat);
@@ -2925,6 +2932,10 @@ function _buildIRLLetterHtml(log, bail, ent, rev, opts) {
   if (!log || !rev || rev.insuffisant || rev.pasEncoreApplicable) {
     return { error: 'insuffisant', errorHtml: '<span class="mu">Données IRL insuffisantes ou révision non encore applicable.</span>' };
   }
+  // Loyer fixe, bail mobilité, rien à réviser : aucune révision calculée, donc aucune lettre (avant : plantage).
+  if (rev.muet && !rev.irlRef && !rev.gelDpeFG) {
+    return { error: 'sans-objet', errorHtml: `<span class="mu">${escHtml(rev.message || 'Aucune révision à notifier pour ce bail.')}</span>` };
+  }
   if (rev.dpeManquant && !_force) {
     return {
       error: 'dpe-manquant',
@@ -3379,7 +3390,8 @@ const EDL_ENGAGEMENT_SORTIE_TITRE = "Accord des parties sur l'état des lieux de
 const EDL_ENGAGEMENT_SORTIE_TXT1 = "Le présent état des lieux de sortie, établi contradictoirement, décrit l'état du logement au départ du locataire. Les parties reconnaissent les écarts constatés par rapport à l'état des lieux d'entrée. L'usure normale et la vétusté ne sont pas retenues (décret n°2016-382 du 30/03/2016).";
 const EDL_ENGAGEMENT_SORTIE_TXT2 = "Les cosignataires conviennent du caractère probant et indiscutable des signatures recueillies par procédé informatique sécurisé au contradictoire des parties. Le présent état des lieux de sortie est comparé à l'état des lieux d'entrée et fait partie intégrante du dossier de location dont il ne peut être dissocié. Aucun montant, ni retenue ou restitution de dépôt de garantie, ne figure dans le présent document.";
 // Sélecteur unique (écran + PDF) du triplet d'engagement selon le type d'EDL.
-function _edlEngagement(isSortie) {
+function _edlEngagement(isSortie, garage) {
+  if (garage && window.EdlGarageModel && window.EdlGarageModel.garageEdlEngagement) return window.EdlGarageModel.garageEdlEngagement(isSortie);
   return isSortie
     ? { titre: EDL_ENGAGEMENT_SORTIE_TITRE, txt1: EDL_ENGAGEMENT_SORTIE_TXT1, txt2: EDL_ENGAGEMENT_SORTIE_TXT2 }
     : { titre: EDL_ENGAGEMENT_TITRE, txt1: EDL_ENGAGEMENT_TXT1, txt2: EDL_ENGAGEMENT_TXT2 };
@@ -4312,6 +4324,35 @@ function _edlArmerControleDoublon() {
   });
 }
 
+// Clés proposées à l'ouverture d'un EDL vierge.
+function _edlClesDefaut(garage) {
+  const G = window.EdlGarageModel;
+  return garage && G && G.EDL_GARAGE_CLES ? G.EDL_GARAGE_CLES.map(t => ({ type: t, nb: '', obs: '' }))
+    : [{type:"Entrée principale",nb:'',obs:''},{type:"Boîte aux lettres",nb:'',obs:''},{type:"Cave / Garage",nb:'',obs:''},{type:"Parties communes",nb:'',obs:''}];
+}
+// Textes propres au garage pour cet EDL ? Un EDL signé avant leur création garde ceux qui ont été signés.
+function _edlTextesGarage(edl) {
+  const G = window.EdlGarageModel;
+  return !!(edl && edl.garage && G && G.garageEdlEngagement && (!_edlIsSigned(edl) || (Number(edl.garageV) || 0) >= 2));
+}
+// « Local de stockage », « Garage fermé »… d'après le bail (jamais le nom d'une pièce saisie).
+function _edlGarageNom(ref) {
+  const B = window.BailGarage, G = window.EdlGarageModel;
+  return (B && B.resolveGarageNature && G && G.garageEdlLabel && G.garageEdlLabel(B.resolveGarageNature((DB.baux || {})[ref]))) || 'Emplacement';
+}
+function _edlGarageCourant() {
+  const id = v('edl-edit-id'), rec = id ? (DB.edl || []).find(x => x && String(x.id) === String(id)) : null;
+  return _edlTextesGarage(Object.assign({}, rec, { garage: _edlGarageMode }));
+}
+// Écran : mentions légales, libellé du bien, champs « Type de bien » / « Nb pièces » selon garage ou logement.
+const EDL_LEGAL_LOGEMENT = 'Décret n° 2016-382 du 30 mars 2016 — art. 3-2 de la loi n° 89-462 du 6 juillet 1989.';
+function _edlAppliquerTextesGarage() {
+  const g = _edlGarageCourant();
+  document.querySelectorAll('#ov-edl .edl-legal-head, #ov-edl .edl-legal-foot').forEach(n => { n.textContent = g ? window.EdlGarageModel.EDL_GARAGE_LEGAL : EDL_LEGAL_LOGEMENT; });
+  const lbl = el('edl-log-lbl'); if (lbl) lbl.textContent = g ? 'Bien loué *' : 'Logement *';
+  ['edl-ltype-wrap', 'edl-npp-wrap'].forEach(id => { const n = el(id); if (n) n.style.display = g ? 'none' : ''; });
+}
+
 function openNewEDL() {
   // v14.38 EDL-AUDIT-CRITIQUE Phase 1 : reset INCONDITIONNEL des globales avant
   // tout autre travail pour empêcher la cross-contamination entre 2 EDL successifs
@@ -4462,7 +4503,7 @@ function _edlFill(e) {
   if (typeof _edlDaafChange === 'function') _edlDaafChange();
 
   // Clés
-  _edlRenderCles(e.cles||[{type:"Entrée principale",nb:'',obs:''},{type:"Boîte aux lettres",nb:'',obs:''},{type:"Cave / Garage",nb:'',obs:''},{type:"Parties communes",nb:'',obs:''}]);
+  _edlRenderCles(e.cles||_edlClesDefaut(_edlGarageMode));
   // v15.205 BAIL-TYPES option A : pré-remplir le toggle + éléments mobilier depuis edl.mobilier
   // si l'EDL en a déjà saisi (priorité à la donnée EDL ; sinon _edlPrefill pré-cochera selon bail).
   if (el('edl-mob-enabled')) {
@@ -4508,7 +4549,7 @@ function _edlPrefill(ref, alreadyFilled) {
   // sans question, comme depuis openNewEDLForLog.
   try {
     const _tpl = log.edlTemplate;
-    if (!alreadyFilled && _tpl && Array.isArray(_tpl.pieces) && _tpl.pieces.length
+    if (!alreadyFilled && !_edlDeriveGarageMode(ref, null) && _tpl && Array.isArray(_tpl.pieces) && _tpl.pieces.length
         && typeof _edlP !== 'undefined' && Array.isArray(_edlP) && !_edlAUneSaisie()
         && typeof loadLogEDLTemplate === 'function') {
       loadLogEDLTemplate(ref);
@@ -4529,6 +4570,11 @@ function _edlPrefill(ref, alreadyFilled) {
       if(bail.npp||_lbFill.npp)   el('edl-npp').value=bail.npp||_lbFill.npp;
       // Adresse précédente du bail = adresse actuelle du locataire dans l'EDL
       if(bail.adrLoc) el('edl-loc-adr').value=bail.adrLoc;
+      if(bail.type==='garage'){   // on n'habite pas un garage : domicile du locataire, surface de l'emplacement
+        const _dl=(bail.locataires||[]).filter(x=>x&&x.adressePrecedente);
+        el('edl-loc-adr').value=bail.locDomicile||(_dl.length>1?_dl.map(x=>x.nom+' : '+x.adressePrecedente).join(' ; '):(_dl[0]||{}).adressePrecedente)||bail.adrLoc||'';
+        if(bail.emplSurface) el('edl-surf').value=bail.emplSurface;
+      }
     }
     if(bail.adrBien||_lbFill.adrBien) el('edl-adr').value=bail.adrBien||_lbFill.adrBien;
     const ent=DB.entites.find(e2=>e2.nom===bail.entity);
@@ -4808,7 +4854,7 @@ function _edlSyncGarageForRef(ref) {
   const hasSaisie = (typeof _edlAUneSaisie === 'function') && _edlAUneSaisie();
   // Pas de changement de mode, ou saisie en cours → on ne re-déverse pas (anti-perte de données),
   // on se contente d'aligner le mode + la visibilité des sections.
-  if (nowGarage === _edlGarageMode || hasSaisie) { _edlGarageMode = nowGarage; try { _edlApplyStepVisibility(); } catch(e){} return; }
+  if ((nowGarage === _edlGarageMode && !nowGarage) || hasSaisie) { _edlGarageMode = nowGarage; try { _edlApplyStepVisibility(); _edlUpdateLegalTexts(); } catch(e){} return; }
   _edlGarageMode = nowGarage;
   _edlP.length = 0;
   if (nowGarage && window.EdlGarageModel && typeof window.EdlGarageModel.buildGarageEdlPieces === 'function') {
@@ -4819,7 +4865,11 @@ function _edlSyncGarageForRef(ref) {
   } else {
     _edlP.push(...EDL_TPL.map(p=>({nom:p.nom,elements:p.e.map(n=>({nom:n,etatE:'',obsE:'',photosE:[],etatS:'',obsS:'',photosS:[]}))})));
   }
-  try { _edlRenderAll(); _edlApplyStepVisibility(); } catch(e){}
+  if (!_edlCles.some(c => c && (c.nb || c.nbS || c.obs || (c.photos||[]).length || (c.photosS||[]).length))) _edlRenderCles(_edlClesDefaut(nowGarage));
+  // Retour d'un garage vers un logement : sa composition (fiche du bien) avait été chargée avant cette bascule.
+  const _lt = nowGarage ? null : (DB.logements||[]).find(l => l && l.ref === ref);
+  if (_lt && _lt.edlTemplate && (_lt.edlTemplate.pieces||[]).length) loadLogEDLTemplate(ref);
+  try { _edlRenderAll(); _edlApplyStepVisibility(); _edlUpdateLegalTexts(); } catch(e){}
 }
 
 function onEDLLogChange() {
@@ -4867,7 +4917,8 @@ function _edlUpdateLegalTexts() {
     const si = el('edl-sigintro-text');  if (si) si.textContent = EDL_SIGINTRO_TPL(fdate);
     // §2.8 — le cadre d'engagement bascule avec le type (entrée : « Engagement des locataires » ;
     // sortie : « Accord des parties sur l'état des lieux de sortie »). Même source que le PDF.
-    const _eng = _edlEngagement(_edlSortie);
+    _edlAppliquerTextesGarage();
+    const _eng = _edlEngagement(_edlSortie, _edlGarageCourant());
     const et = el('edl-engagement-titre'); if (et) et.textContent = _eng.titre;
     const e1 = el('edl-engagement-txt1');  if (e1) e1.textContent = _eng.txt1;
     const e2 = el('edl-engagement-txt2');  if (e2) e2.textContent = _eng.txt2;
@@ -7287,7 +7338,8 @@ async function generateEDLPdfNative(edl) {
   pdf.setFont('helvetica','bold').setFontSize(14).setTextColor(20,20,20);
   pdf.text(`ÉTAT DES LIEUX D'${edl.type.toUpperCase()}`, PW/2, y+6, {align:'center'});
   pdf.setFont('helvetica','normal').setFontSize(8).setTextColor(120,120,120);
-  pdf.text('Décret n°2016-382 du 30 mars 2016 — Art. 3-2 loi n°89-462 du 6 juillet 1989', PW/2, y+11, {align:'center'});
+  const _tg = _edlTextesGarage(edl);   // garage / local : droit commun, jamais la loi du logement
+  pdf.text(_tg ? window.EdlGarageModel.EDL_GARAGE_LEGAL : 'Décret n°2016-382 du 30 mars 2016 — Art. 3-2 loi n°89-462 du 6 juillet 1989', PW/2, y+11, {align:'center'});
   y += 18;
 
   // ─── 2. Tableau identité ────────────────────────────────────────
@@ -7305,10 +7357,9 @@ async function generateEDLPdfNative(edl) {
       ['Locataire(s)', edl.locataire||'—'],
       ...(edl.locAdr ? [['Adresse actuelle locataire', edl.locAdr]] : []),
       ...(edl.locNouvAdr ? [['Nouvelle adresse locataire', edl.locNouvAdr]] : []),
-      ['Adresse logement', edl.adr||'—'],
+      [_tg ? 'Adresse du bien' : 'Adresse logement', edl.adr||'—'],
       ['Surface', (edl.surf?edl.surf+' m²':'—')],
-      ['Nb pièces', edl.npp||'—'],
-      ['Type de bien', edl.ltype||'—'],
+      ...(_tg ? [['Bien loué', (edl.garageV && edl.ltype) || _edlGarageNom(edl.logement)]] : [['Nb pièces', edl.npp||'—'], ['Type de bien', edl.ltype||'—']]),
       ['Type EDL', edl.type||'—'],
       ['Date', fd(edl.date)||'—'],
       ...(edl.ancienOcc?[['Ancien occupant', edl.ancienOcc]]:[]),
@@ -7576,7 +7627,7 @@ async function generateEDLPdfNative(edl) {
   // v14.12.6 : utilise les constantes globales (source unique de vérité,
   // partagées avec le cadre jaune affiché dans le formulaire EDL).
   // §2.8 — engagement DISTINCT entrée / sortie (le PDF de sortie affichait le texte d'entrée).
-  const _eng = _edlEngagement(edl.type === 'Sortie');
+  const _eng = _edlEngagement(edl.type === 'Sortie', _tg);
   const engTitleTxt = _eng.titre;
   const engText1 = _eng.txt1;
   const engText2 = _eng.txt2;
@@ -9429,7 +9480,8 @@ function saveEDL(opts){
       id:eid?parseInt(eid):nid(), type, date, logement:log,
       locataire:v('edl-loc'), locAdr:v('edl-loc-adr'), locNouvAdr:v('edl-loc-nouv-adr'),
       gerant:v('edl-gerant'), bailleurNom:v('edl-bailleur-nom'), bailleurAdr:v('edl-bailleur-adr'),
-      adr:v('edl-adr'), surf:v('edl-surf'), npp:v('edl-npp'), ltype:v('edl-ltype'),
+      adr:v('edl-adr'), surf:v('edl-surf'), npp:(_edlGarageMode&&!_wasAlreadySigned)?'':v('edl-npp'),
+      ltype:_edlGarageMode ? (_wasAlreadySigned ? _existingEdl.ltype : _edlGarageNom(v('edl-log'))) : v('edl-ltype'),
       ancienOcc:v('edl-ancien-occ'), notes:v('edl-notes'), drivePath:'',
       pieces:piecesClean, compteurs, compteursSortie, compteursPhotos:_edlGetCptPhotos(), chauffage, technologies, cles:_edlGetCles(),
       compteursIA: JSON.parse(JSON.stringify(_edlCptIA || {})),   // EDL-VOIX-IA (A2) : relevés dictés (marque, sans contenu)
@@ -9438,6 +9490,7 @@ function saveEDL(opts){
       videos: (window.EdlVideo ? _edlVideos.map(window.EdlVideo.metaVideo) : JSON.parse(JSON.stringify(_edlVideos || []))),
       videoAccords: JSON.parse(JSON.stringify(_edlVideoAccords || [])),
       ...((_existingEdl && _existingEdl.conservationMedias) ? { conservationMedias: JSON.parse(JSON.stringify(_existingEdl.conservationMedias)) } : {}),
+      ...((_edlGarageMode && window.EdlGarageModel && (!_wasAlreadySigned || _existingEdl.garageV)) ? { garageV: _wasAlreadySigned ? _existingEdl.garageV : window.EdlGarageModel.EDL_GARAGE_TEXTES_V } : {}),   // version des textes imprimés
       garage: _edlGarageMode, // CHANTIER EDL-GARAGE — EDL réduit (droit commun) : pas de compteurs/DAAF/mobilier
       daaf: _daafRecord, // v15.08 Sprint 9 : sécurité incendie (EDL entrée surtout)
       // v15.202 : inventaire mobilier (null si toggle off, sinon { literie, ..., details })
@@ -17139,12 +17192,40 @@ function _diagGet(log, diagKey) {
   return null;
 }
 
+// BAIL-GARAGE — un garage, un box ou un stockage loué seul n'est pas un logement : la loi 89-462, donc son dossier de
+// diagnostics (art. 3-3), ne s'applique pas. Reste l'état des risques (art. L125-5 C. env.), et le DPE si un chauffage est
+// déclaré (seuls les bâtiments NON chauffés en sont exclus, art. R126-15 CCH). Miroir testé : js/core/diagnostics.js.
+// Le type du BAIL l'emporte sur la fiche du bien ; `_typeBail` = type choisi dans un formulaire pas encore enregistré.
+// Deux espaces partagés peuvent porter la même référence : le bail lu est celui de l'espace du bien (« ref@@espace » en base).
+function _bailDuBien(log) {
+  if (!log || !log.ref || !DB.baux) return null;
+  const esp = log._espaceId, b = (esp && DB.baux[log.ref + '@@' + esp]) || DB.baux[log.ref] || null;
+  return (b && esp && b._espaceId && b._espaceId !== esp) ? null : b;
+}
+function _lotEstGarage(log) {
+  if (!log) return false;
+  const b = _bailDuBien(log);
+  const t = log._typeBail || (b && !b._deleted && b.type) || '';
+  return t ? t === 'garage' : log.typeUsage === 'garage';
+}
+function _lotChauffageDeclare(log) {
+  const c = log && log.chauffage;
+  if (!c || typeof c !== 'object') return false;
+  return ['elec','gaz','coll','pac','fioul','bois','poeleBois','poeleGran','insert','clim'].some(k => c[k] === true)
+    || !!String(c.label || '').trim() || !!String(c.autre || '').trim();
+}
+// Applicabilité au BÂTI (hors « non applicable » coché par l'utilisateur).
+function _diagApplicableBati(entry, log) {
+  if (_lotEstGarage(log) && entry.key !== 'erp' && !(entry.key === 'dpe' && _lotChauffageDeclare(log))) return false;
+  return entry.isApplicable(log);
+}
+
 function _estDiagApplicable(diagKey, logement) {
   const entry = _diagCatalogEntry(diagKey);
   if (!entry || !logement) return null;
   const info = _diagGet(logement, diagKey);
   if (info && info.na === true) return false;
-  return entry.isApplicable(logement);
+  return _diagApplicableBati(entry, logement);
 }
 
 function _diagAddYM(iso, years, months) {
@@ -17928,7 +18009,7 @@ function _buildDdtRecapHTML(log) {
       </div>
 
       <div style="margin-top:14px;font-size:10px;color:#999;text-align:right">
-        Propryo v15.801 — Récap diagnostics généré automatiquement le ${escHtml(todayStr)}
+        Propryo v15.802 — Récap diagnostics généré automatiquement le ${escHtml(todayStr)}
       </div>
     </div>`;
 }
@@ -17969,9 +18050,13 @@ function _ddtShowIncompletModal(ddt, ref) {
             Diagnostics incomplets — ${ddt.manquants.length + ddt.expires.length} à régulariser
           </div>
           <div style="font-size:13px">
-            Le Dossier de diagnostic technique doit être annexé au bail à la signature
+            ${ddt.garage
+              ? `Un garage, un box ou un stockage loué seul n'a pas de dossier de diagnostics de logement.
+            ${[...ddt.manquants, ...ddt.expires].includes('erp') ? "L'état des risques se joint au contrat si l'adresse est en zone à risque (art. L125-5 du Code de l'environnement)." : ''}
+            ${[...ddt.manquants, ...ddt.expires].includes('dpe') ? 'Le DPE est demandé car un chauffage est déclaré sur la fiche du bien (art. R126-15 du Code de la construction).' : ''}`
+              : `Le Dossier de diagnostic technique doit être annexé au bail à la signature
             (loi 89-462 art. 3-3). En cas d'absence ou de péremption, le bail peut
-            être déclaré nul en cas de litige locataire.
+            être déclaré nul en cas de litige locataire.`}
           </div>
         </div>
       </div>
@@ -21896,8 +21981,17 @@ function _logDiagSyntheticLog() {
     zoneRisques:  c.zoneRisques !== false,
     zoneTermites: !!c.zoneTermites,
     zoneMerule:   !!c.zoneMerule,
-    zonePEB:      !!c.zonePEB
+    zonePEB:      !!c.zonePEB,
+    ..._logDiagUsage()
   };
+}
+// BAIL-GARAGE — usage choisi dans la fenêtre, type du bail en cours et chauffage du bien : décident d'un garage (cf. _lotEstGarage).
+function _logDiagUsage() {
+  const ref = _logDiagDraft && _logDiagDraft.logRef;
+  const id = _logDiagDraft && _logDiagDraft.logId, lots = ref ? (DB.logements || []).filter(x => x && !x._deleted && x.ref === ref) : [];
+  const l = lots.find(x => id != null && x.id === id) || lots[0] || null, b = _bailDuBien(l);
+  return { typeUsage: (el('log-typeUsage') && el('log-typeUsage').value) || (l && l.typeUsage) || '',
+    _typeBail: (b && !b._deleted && b.type) || '', chauffage: (l && l.chauffage) || null };
 }
 
 /** Met à jour un champ structuré d'un diagnostic dans le brouillon.
@@ -23834,7 +23928,7 @@ function _logDiagApplySuggestions(text, coverage, srcName) {
     const synth = _logDiagSyntheticLog();
     const notApplicable = {};
     _DIAGS_CATALOG_INLINE.forEach(e => {
-      if (typeof e.isApplicable === 'function' && e.isApplicable(synth) === false) notApplicable[e.key] = true;
+      if (_diagApplicableBati(e, synth) === false) notApplicable[e.key] = true;
     });
     coveredKeys = coveredKeys.filter(k => !notApplicable[k]);
   }
@@ -24181,7 +24275,7 @@ function _logDiagRenderTab() {
   // on affiche par prudence).
   const applicable = [], hidden = [];
   _DIAGS_CATALOG_INLINE.forEach(e => {
-    const intr = (typeof e.isApplicable === 'function') ? e.isApplicable(synth) : true;
+    const intr = _diagApplicableBati(e, synth);
     (intr === false ? hidden : applicable).push(e);
   });
 
@@ -24352,7 +24446,7 @@ function _logDiagRenderTab() {
       <b>${_uiIcon('tag',14)} Dossier de diagnostic technique (DDT).</b> Saisie groupée — on remplit une fois.
       Seuls les diagnostics <em>applicables</em> sont affichés (auto-détectés depuis le contexte ci-dessous).
       L'app calcule l'expiration, pousse les rappels dans l'Agenda et fait remonter les diagnostics expirés
-      dans les actions prioritaires. À joindre au bail à la signature (loi 89-462 art. 3-3, sous peine de nullité).
+      dans les actions prioritaires. ${_lotEstGarage(synth) ? "Garage, box ou stockage loué seul : seul l'état des risques se joint au contrat, en zone à risque (art. L125-5 du Code de l'environnement)." : "À joindre au bail à la signature (loi 89-462 art. 3-3, sous peine de nullité)."}
     </div>
     <div style="overflow-x:auto">
       <table class="logdiag-tbl">
@@ -28576,7 +28670,7 @@ function _agendaRevisionEnRetard(e) {
   // Révision appliquée (ou programmée) pour ce cycle : à l'heure.
   const applique = String(l.irlDerniereApplication || '').slice(0, 10);
   if (applique) { const lim = new Date(d + 'T00:00:00'); lim.setDate(lim.getDate() - 45); if (applique >= _isoLocal(lim).slice(0, 10)) return false; }
-  try { const rev = (typeof computeIRLRevision === 'function') ? computeIRLRevision(l) : null; if (rev && (rev.dejaApplique || rev.etat === 'rien-a-reviser')) return false; } catch (err) {}
+  try { const rev = (typeof computeIRLRevision === 'function') ? computeIRLRevision(l) : null; if (rev && (rev.dejaApplique || rev.etat === 'rien-a-reviser' || rev.etat === 'loyer-fixe')) return false; } catch (err) {}
   return true;
 }
 function _agendaEvtCard(e, compact=false) {
@@ -29733,7 +29827,7 @@ function _pilBulkMajLoyersSimule(baux, dateApplication) {
       out.totalExclus++; continue;
     }
     // Audit M12 — bail mobilité (révision interdite) : exclu, avec son motif.
-    if (rev.etat === 'mobilite' || rev.etat === 'rien-a-reviser') {
+    if (rev.etat === 'mobilite' || rev.etat === 'loyer-fixe' || rev.etat === 'rien-a-reviser') {
       out.baux.push({ ref:log.ref, exclu:true, raison: rev.message || 'Non révisable' });
       out.totalExclus++; continue;
     }

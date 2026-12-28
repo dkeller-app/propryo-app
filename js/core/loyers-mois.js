@@ -426,7 +426,7 @@ export function lignesRelance(etat, opts) {
     if (e.vacance) continue;
     if (tol && e.ym === dernierYm) continue;
     if (e.resteLoyer > EPS_CENTIME) out.push({ ym: e.ym, mois: ymToMoisFr(e.ym), libelle: `Loyer hors charges — ${ymToMoisFr(e.ym)}`, montant: e.resteLoyer });
-    if (e.resteCharge > EPS_CENTIME) out.push({ ym: e.ym, mois: ymToMoisFr(e.ym), libelle: `Provisions sur charges — ${ymToMoisFr(e.ym)}`, montant: e.resteCharge });
+    if (e.resteCharge > EPS_CENTIME) out.push({ ym: e.ym, mois: ymToMoisFr(e.ym), libelle: `${(opts && opts.libCharges && opts.libCharges(ymToMoisFr(e.ym))) || 'Provisions sur charges'} — ${ymToMoisFr(e.ym)}`, montant: e.resteCharge });
   }
   return out;
 }

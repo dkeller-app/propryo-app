@@ -1,7 +1,7 @@
 
 // v15.81 — Constante version centralisée (évite désync title/footer/sidebarV4).
 // À bumper UNIQUEMENT ici + dans <title> + <em> footer legacy au boot.
-const IMMOTRACK_VERSION = '15.801';
+const IMMOTRACK_VERSION = '15.802';
 
 // Sync runtime du footer sidebar legacy (l'élément <em>v15.498</em> statique
 // dans le HTML sera écrasé au boot si la constante diffère).
@@ -1970,6 +1970,43 @@ function _bailIsMobilite(bail, log) {
   return _bailTypeEff(bail, log) === 'mobilite';
 }
 
+// BAIL-GARAGE — loyer FIXE au contrat : le bail écrit par Propryo dit « aucune indexation » (art. 4.2,
+// js/helpers/bail-garage.global.js). Strict : case d'indexation explicitement décochée sur un bail garage. Un bail
+// repris, signé hors Propryo ou sans l'information peut prévoir une révision : on ne suppose rien. Idem pour un bail commencé
+// AVANT ce contrat (déployé le 04/09/2026) et non signé avec lui : réenregistrer sa fiche écrivait « décochée » sans que personne ne l'ait choisi.
+function _bailLoyerFixe(bail) {
+  if (!(bail && bail.type === 'garage' && bail.garageIndexActive === false && bail.typeContrat !== 'repris')) return false;
+  if (bail.signatures && bail.signatures.mode === 'externe') return false;
+  const BE = (typeof window !== 'undefined') ? window.BailEcheance : null;
+  return String(bail.debut || '') >= '2026-09-04' || !!(BE && BE.garageContratAppReconductible && BE.garageContratAppReconductible(bail));
+}
+
+// BAIL-GARAGE — charges au forfait : `garageForfaitCharges` est la clause ÉCRITE au contrat (art. 5), `chForfait` le régime lu
+// par la régularisation. Le régime ne suit que si la clause CHANGE : un régime posé ensuite par un avenant n'est pas écrasé.
+function _garageForfaitSuivre(bail, avant) {
+  const prev = (avant && !avant._deleted) ? avant : null;
+  if (bail.type !== 'garage' && bail.garageForfaitCharges) bail.garageForfaitCharges = false;   // le bail n'est plus un garage
+  if (!!bail.garageForfaitCharges !== !!(prev && prev.garageForfaitCharges)) bail.chForfait = !!bail.garageForfaitCharges;
+}
+// Clause changée sur un bail DÉJÀ COMMENCÉ : le régime vaut depuis le début du bail → le dire, l'utilisateur décide.
+function _garageForfaitAvertir(bail, avant) {
+  if (!avant || bail.type !== 'garage' || !!bail.garageForfaitCharges === !!avant.garageForfaitCharges) return true;
+  if (!avant.debut || String(avant.debut).slice(0, 10) > _isoLocal(new Date())) return true;
+  return confirm2((bail.garageForfaitCharges
+    ? 'Charges au forfait : le changement vaut depuis le début du bail. Les provisions déjà versées ne seront plus régularisées.'
+    : 'Charges en provisions : le changement vaut depuis le début du bail. Les charges déjà payées seront régularisées.')
+    + '\n\nLe locataire doit aussi l\'avoir accepté par écrit.\n\nEnregistrer quand même ?');
+}
+// L'année est-elle ENTIÈREMENT au forfait pour ce bail (rien à régulariser) ? Année d'avant le bail → non : c'est celle du
+// locataire précédent. Même calcul que la régularisation (avenants datés compris).
+function _regulSansObjet(bail, ref, annee) {
+  const W = (typeof window !== 'undefined') ? window : null;
+  if (!bail || !W || typeof W.occNonForfaitJours !== 'function' || typeof W.forfaitPertinent !== 'function') return false;
+  const avs = _forfaitAvenantsDuBail(bail, ref), debut = String(bail.debut || '').slice(0, 10), fin = annee + '-12-31';
+  if (!debut || debut > annee + '-01-01' || !W.forfaitPertinent(bail, avs)) return false;
+  return W.occNonForfaitJours(bail, annee + '-01-01', fin, avs) === 0;
+}
+
 // BAUX-ECHUS — LA règle d'échéance vit dans js/core/bail-echeance.js (window.BailEcheance, mirror
 // chargé AVANT ce fichier). Contexte commun : le type du bailleur (art. 10 / 13) et la date du jour
 // LOCALE (td() est UTC : entre minuit et 2 h, il désigne la veille).
@@ -2181,6 +2218,8 @@ function agendaAutoSync() {
   // (ex. correctif fuseau horaire : échéance 30/12 → 31/12, l'ancienne clé devient orpheline).
   const validBailKeys = new Set();
   const validMrhKeys = new Set();   // MRH:<ref>:<échéance> de l'attestation courante (locataire présent)
+  const regulSansObjet = new Set(); // REGUL:<ref>:<année> d'une année entière au forfait de charges
+  const irlParLot = new Map();      // ref → { aucune, premier } : ce que la révision permet (sert à la purge plus bas)
 
   DB.logements.forEach(l => {
     // R-0 : sur le cache, un bail repris à l'achat (art. 1743, aucun nom sur la fiche) ne
@@ -2197,12 +2236,17 @@ function agendaAutoSync() {
     // recalé ci-dessous — aucun ancien événement orphelin, aucun doublon.
     const rev = computeIRLRevision ? computeIRLRevision(l) : null;
     const _dRev = rev ? (rev.dateRevision || (rev.effetPrevuIso ? new Date(rev.effetPrevuIso + 'T00:00:00') : null)) : null;
+    // Jamais de rappel AVANT la première révision possible du bail (avant : un bail de 2027 en recevait pour 2025 et 2026).
+    const _irlPremier = (rev && rev.premiereAnniv && !isNaN(rev.premiereAnniv)) ? _isoLocal(rev.premiereAnniv) : '';
+    // Même référence dans deux espaces partagés : les rappels ne se distinguent pas, la purge n'y touche pas.
+    irlParLot.set(l.ref, irlParLot.has(l.ref) || DB.logements.some(x => x && x !== l && !x._deleted && x.ref === l.ref) ? { aucune: false, premier: '' } : { aucune: !!rev && (rev.etat === 'loyer-fixe' || rev.etat === 'mobilite'), premier: _irlPremier });
     if(_dRev) {
       for(let y = yrNow - 1; y <= yrNow + 2; y++) {
         const revDate = new Date(_dRev);
         revDate.setFullYear(y);
         // IRL-REVISION (audit M5) — date LOCALE (toISOString rendait la veille)
         const ds = _isoLocal(revDate);
+        if (_irlPremier && ds < _irlPremier) continue;
         const key = `IRL:${l.ref}:${y}`;
         const _titreIrl = `Révision IRL — ${l.ref} (le ${fd(ds)})`;
         // … et un rappel auto déjà créé, pas encore traité, SUIT la date de révision (R1 : bail
@@ -2290,6 +2334,7 @@ function agendaAutoSync() {
       for(let y = yrNow; y <= yrNow + 1; y++) {
         const ds = `${y}-03-31`;
         const key = `REGUL:${l.ref}:${y}`;
+        if (_regulSansObjet(bail, l.ref, y - 1)) { regulSansObjet.add(key); continue; }   // charges au forfait
         if(!existing.has(key)) {
           toAdd.push({ id:agendaId(), titre:`Régularisation charges ${y-1} — ${l.ref}`,
             date:ds, dateFin:ds, logement:l.ref, immeuble:l.imm||'', entite:bail.entity||'',
@@ -2442,6 +2487,27 @@ function agendaAutoSync() {
     DB.agenda = DB.agenda.filter(e => !(e.auto && (e.cat === 'BAIL' || e.cat === 'BAIL_PREVIS') && !validBailKeys.has(e.autoKey)));
     _bailPurged = DB.agenda.length !== _before;
   }
+  // Purge des rappels de révision sans objet : loyer fixe ou bail mobilité, date antérieure à la première révision possible,
+  // ou révision À VENIR d'un bien sans bail en cours. Un rappel fait, rouvert, classé ou déplacé à la main reste.
+  let _irlPurges = false;
+  if (DB.agenda && DB.agenda.length && DB.logements.length) {
+    const _before = DB.agenda.length;
+    DB.agenda = DB.agenda.filter(e => {
+      if (!e || e._deleted || !e.auto || e.cat !== 'IRL' || !e.autoKey || e.done || e.autoReopened || e.classeManuel) return true;
+      if (e.autoDate && e.date !== e.autoDate) return true;
+      const r = irlParLot.get(e.logement);
+      return !(r ? (r.aucune || (r.premier && e.date < r.premier)) : e.date > todayStr);
+    });
+    _irlPurges = DB.agenda.length !== _before;
+  }
+
+  // Charges au forfait : le rappel de régularisation automatique, pas encore traité, n'a plus d'objet.
+  if (regulSansObjet.size && DB.agenda) {
+    const _before = DB.agenda.length;
+    DB.agenda = DB.agenda.filter(e => !(e && !e._deleted && e.auto && !e.done && !e.autoReopened && !e.classeManuel && e.cat === 'REGUL' && regulSansObjet.has(e.autoKey)
+      && DB.logements.filter(x => x && !x._deleted && x.ref === e.logement).length < 2));
+    _irlPurges = _irlPurges || DB.agenda.length !== _before;
+  }
 
   if(toAdd.length) DB.agenda.push(...toAdd);
 
@@ -2480,7 +2546,7 @@ function agendaAutoSync() {
     }
   }
 
-  if(toAdd.length || _diagPurged || _bailPurged || _mrhPurged || _irlAgendaRecale || _rappelsRetires || _irlRappelsRanges) {
+  if(toAdd.length || _diagPurged || _bailPurged || _mrhPurged || _irlPurges || _irlAgendaRecale || _rappelsRetires || _irlRappelsRanges) {
     DB.agendaLastSync = todayStr;
     saveDB();
   }
@@ -13151,6 +13217,7 @@ function openBailHist(i) {
   if(el('b-dureeGarage'))  el('b-dureeGarage').value   = b.dureeGarageText || '';
   if(el('b-preavisGarage'))el('b-preavisGarage').value = b.preavisGarage || '';
   if(el('b-garageIndexActive')) el('b-garageIndexActive').checked = !!b.garageIndexActive;
+  if(el('b-garageForfaitCharges')) el('b-garageForfaitCharges').checked = !!b.garageForfaitCharges;
   if(el('b-garageIndex'))  el('b-garageIndex').value    = b.garageIndex || 'ICC';
   if(el('b-garageIndexBase')) el('b-garageIndexBase').value = b.garageIndexBase || '';
   if(el('b-erpZoneRisque')) el('b-erpZoneRisque').checked = !!b.erpZoneRisque;
@@ -16311,6 +16378,7 @@ function openBail(ref, opts) {
   if(el('b-dureeGarage'))  el('b-dureeGarage').value   = bail.dureeGarageText || '';
   if(el('b-preavisGarage'))el('b-preavisGarage').value = bail.preavisGarage || '';
   if(el('b-garageIndexActive')) el('b-garageIndexActive').checked = !!bail.garageIndexActive;
+  if(el('b-garageForfaitCharges')) el('b-garageForfaitCharges').checked = !!bail.garageForfaitCharges;
   if(el('b-garageIndex'))  el('b-garageIndex').value    = bail.garageIndex || 'ICC';
   if(el('b-garageIndexBase')) el('b-garageIndexBase').value = bail.garageIndexBase || '';
   if(el('b-erpZoneRisque')) el('b-erpZoneRisque').checked = !!bail.erpZoneRisque;
@@ -17837,6 +17905,23 @@ function _cleanupBailAgendaEvents(ref) {
   }
 }
 
+// Bail SUPPRIMÉ (jamais clôturé) : tous ses rappels automatiques partent avec lui. Les entretiens d'équipement restent (ils
+// suivent le bien), ainsi que les rappels faits ou repris à la main, et la régularisation d'une année où ce bail n'avait pas
+// commencé (REGUL:<bien>:<année> porte sur l'année d'avant : c'est celle du locataire précédent). Même référence dans deux
+// espaces partagés : seuls BAIL et BAIL_PREVIS partent, comme avant. N'enregistre PAS : l'appelant n'enregistre qu'une fois.
+function _retirerRappelsBailSupprime(ref, debut) {
+  if (!DB.agenda || !ref) return;
+  const partage = (DB.logements || []).filter(l => l && !l._deleted && l.ref === ref).length > 1;
+  const prefixes = (partage ? ['BAIL', 'BAIL_PREVIS'] : ['BAIL', 'BAIL_PREVIS', 'IRL', 'REGUL', 'MRH']).map(c => c + ':' + ref + ':');
+  const anDebut = Number(String(debut || '').slice(0, 4)) || 0;
+  DB.agenda = DB.agenda.filter(e => {
+    if (!(e && e.auto && !e.done && e.autoKey)) return true;
+    const p = prefixes.find(x => e.autoKey.startsWith(x));
+    if (!p) return true;
+    return p.startsWith('REGUL:') && Number(e.autoKey.slice(p.length)) - 1 < anDebut;
+  });
+}
+
 function delBail(ref) {
   // Chantier clôture/relocation (décision II, Didier 28/09) — bail SCELLÉ au cloud : jamais détruit. Sa ligne
   // est ARCHIVÉE au prochain envoi (preuve intacte) et il cesse d'être le bail en cours. On le dit.
@@ -17866,11 +17951,17 @@ function delBail(ref) {
     }
     const log = DB.logements.find(l=>l.ref===ref);
     if(log) { log.locataire=''; log.debut=''; log.fin=''; _stamp(log); }
+    // Ses rappels et, s'il n'a jamais commencé ni été signé, sa ligne de loyer. AVANT saveDB : un second
+    // enregistrement empilait une 2ᵉ annulation, et « Annuler » ne rendait que les rappels, pas le bail.
+    _retirerRappelsBailSupprime(ref, oldBail && oldBail.debut);
+    const _sig = (oldBail && oldBail.signatures) || {};
+    const _signe = !!(_sig.signedAt || _sig.locked || (_sig.finales && Object.keys(_sig.finales).length));
+    if (oldBail && !_signe && typeof window !== 'undefined' && typeof window._baremeRetirerBailNonCommence === 'function') {
+      DB.loyerBareme = window._baremeRetirerBailNonCommence(DB.loyerBareme || [], ref, oldBail.debut, _todayIsoLocal());
+    }
     saveDB(); rBaux();
     // v14.28 — refresh générique (couvre log-fiche, imm-fiche, ent-fiche, biens)
     _refreshAfterMutation();
-    // v14.48 GANTT-PREAVIS : nettoyer les events auto liés à ce bail
-    try { _cleanupBailAgendaEvents(ref); } catch(e){}
   });
   _undoToast(`Bail ${_logLabel(ref)} supprimé`);
 }
@@ -18350,7 +18441,10 @@ function saveBail() {
   if (_logForDdt && typeof _ddtComplet === 'function' && !_skipDdtCheckOnce
       && _ext.action !== 'declarer'   // bail déjà signé hors Propryo : le DDT était dû à la signature, pas à cette déclaration
       && _ddtControleSaveBail({ bailExistant: _ddtBailExist, pendingVal: _pendingVal, today: td() })) {
-    const ddt = _ddtComplet(_logForDdt, new Date());
+    // Jugé sur le type de bail CHOISI ici (la fiche du bien peut dire autre chose) ; zone à risque cochée = état des risques dû.
+    const ddt = _ddtComplet(Object.assign({}, _logForDdt, { _typeBail: v('b-type') || 'nu' },
+      (v('b-type') === 'garage' && el('b-erpZoneRisque') && el('b-erpZoneRisque').checked) ? { zoneRisques: true } : {}), new Date());
+    ddt.garage = v('b-type') === 'garage';
     if (!ddt.complet) {
       _ddtShowIncompletModal(ddt, ref);
       return; // bloque jusqu'à override / mise à jour
@@ -18528,7 +18622,9 @@ function saveBail() {
   // cloture, signatures, _ARCHI_V4B_DESC_FIELDS, fiscal, dateSignaturePrevue — le prouvent).
   // isNewBail : à la création / au re-bail on ne préserve RIEN (archiverBail laisse l'ancien bail
   // en place ; sinon le nouveau locataire hériterait du départ et des signatures du précédent).
+  if (_garageForfaitAvertir(bail, _prevFin) === false) return;
   _preserverBailExistant(bail, DB.baux[ref], isNewBail);
+  _garageForfaitSuivre(bail, isNewBail ? null : DB.baux[ref]);
   // LOT 3 (écritures destructrices) — `pf()` rend 0 pour un champ VIDE. Sur un bail dont la
   // provision de charges n'a JAMAIS été saisie (import à colonne vide : ch = ''), ouvrir la
   // fiche puis Enregistrer sans rien toucher lui attribuait 0 € — un chiffre que personne
@@ -18935,9 +19031,14 @@ function getBailDataFromForm() {
         emplNum: v('b-emplNum'), emplSurface: v('b-emplSurface'),
         emplNiveau: v('b-emplNiveau'), emplDesc: v('b-emplDesc'),
         dureeGarageText: v('b-dureeGarage'), preavisGarage: v('b-preavisGarage'),
-        garageIndexActive: !!el('b-garageIndexActive')?.checked,
+        // Bail garage d'avant ce champ, case non touchée : l'information reste ABSENTE (jamais « loyer fixe » par défaut).
+        ...((function(){
+          const _c = !!el('b-garageIndexActive')?.checked, _er = v('b-edit-ref'), _ex = _er ? DB.baux[_er] : null;
+          return (!_c && _ex && !_ex._deleted && _ex.type === 'garage' && _ex.garageIndexActive === undefined) ? {} : { garageIndexActive: _c };
+        })()),
         garageIndex: v('b-garageIndex') || 'ICC',
         garageIndexBase: v('b-garageIndexBase'),
+        garageForfaitCharges: !!el('b-garageForfaitCharges')?.checked,
         erpZoneRisque: !!el('b-erpZoneRisque')?.checked,
       };
     })()),
@@ -19625,7 +19726,7 @@ function buildBailStructure(bail, log, ref, ent, locs) {
         bailleurLine: _bailleurLine, representantLine: _representantLine,
         garantNoms: garNoms, emplacementRecap: _emplRecap,
         indexation: { active: !!bail.garageIndexActive, indice: S(bail.garageIndex || 'ICC'), indiceBase: S(bail.garageIndexBase || '') },
-        hasCharges: !!(bail.ch > 0),
+        hasCharges: !!(bail.ch > 0), chargesForfait: !!bail.garageForfaitCharges,
         hasGarant: !!bail.garant,
         erpZoneRisque: !!bail.erpZoneRisque,
         // DDT annexé — statut RÉEL de l'ERP d'après le plan figé à la signature (sinon texte historique).
@@ -24865,6 +24966,14 @@ function computeIRLRevision(log, opts) {
     return { muet: true, etat: 'mobilite', isApplicable: false, T: Math.ceil((moisAnniv+1)/3),
       effetPrevuIso: '', perdue: null, message: 'Bail mobilité — révision du loyer interdite pendant le bail' };
   }
+  // BAIL-GARAGE — loyer fixe : rien à calculer ni à proposer, même en mode forcé (aucun indice au contrat).
+  // Une révision DÉJÀ validée et en attente d'effet reste visible : elle s'appliquerait sans pouvoir être annulée.
+  const _revEnAttente = (DB.irlHistorique || []).some(h => h && !h._deleted && h.ref === log.ref && h.pendingApply
+    && !(h.dateRevision && String(h.dateRevision).slice(0, 10) < debut));
+  if (!_revEnAttente && typeof _bailLoyerFixe === 'function' && _bailLoyerFixe(bail)) {
+    return { muet: true, etat: 'loyer-fixe', isApplicable: false, T: Math.ceil((moisAnniv+1)/3),
+      effetPrevuIso: '', perdue: null, message: 'Loyer fixe — le contrat ne prévoit aucune révision' };
+  }
   // IRL-REVISION R10/R11 — mois de révision CONVENU au bail (sinon R1 : mois du début, reporté
   // au mois suivant si le bail ne commence pas un 1er) ; R5 — le JOURNAL du lot dit si le cycle
   // est déjà validé (programmé) : sans lui, une révision à effet futur restait « en retard ».
@@ -26644,6 +26753,7 @@ function _rgDetAria(id, ouvert){
 // qui est le partage des économies de charges). `bail` null → référence générique (vue d'un immeuble).
 function _rgForfaitRef(bail){
   var gen={ article:'', citation:'loi n° 89-462 du 6 juillet 1989 (forfait de charges)' };
+  if(bail&&bail.type==='garage') return { article:'', citation:'article 5 du contrat' };   // droit commun : la loi de 1989 ne s’applique pas
   if(typeof window.referenceForfaitCharges!=='function') return gen;
   return window.referenceForfaitCharges({ typeBail:bail&&bail.type, nbLocataires:(bail&&Array.isArray(bail.locataires))?bail.locataires.length:0 });
 }

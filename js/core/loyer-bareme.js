@@ -712,6 +712,20 @@ export function cloturerBareme(periods, ref, finIso) {
 }
 
 /**
+ * Bail SUPPRIMÉ avant d'avoir commencé : ses périodes n'ont jamais produit de loyer, elles sont tombstonées. Un bail déjà
+ * commencé garde les siennes (l'historique du loyer ne se réécrit pas), et toute période déjà entamée reste, même rattachée
+ * à ce bail (début du bail repoussé après coup). Sans carte dans l'historique : ce bail n'a jamais existé pour le bien. PUR.
+ */
+export function retirerBailNonCommence(periods, ref, bailDebut, todayIso) {
+  const arr = (periods || []).map((p) => ({ ...p }));
+  const debut = _ymd(bailDebut), today = _ymd(todayIso);
+  if (!debut || !today || debut <= today) return arr;
+  const want = _nr(ref);
+  return arr.map((p) => (p && !p._deleted && _nr(p.ref) === want && _ymd(p.bailDebut) === debut && _ymd(p.debut) > today)
+    ? { ...p, _deleted: true, _annuleeParSuppression: today } : p);
+}
+
+/**
  * Ce qu'une clôture au `finIso` VA faire au barème du lot — pour le dire à l'écran AVANT de le
  * faire (« prévenir, pas bloquer » : un échec muet est pire qu'un refus). PUR, ne modifie rien.
  * Même parcours que cloturerBareme, une seule définition du critère.

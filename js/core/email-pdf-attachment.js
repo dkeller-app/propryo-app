@@ -23,6 +23,8 @@
  * solde-tout-compte, etc.) — la plupart sont des courriers sans PDF à joindre.
  */
 
+import { libelleCharges } from './email-compose.js';
+
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ────────────────────────────────────────────────────────────────────────────
@@ -326,7 +328,7 @@ async function _genPdfQuittanceFallbackText(c) {
   const total = (Number(q.total) || (hc + ch)) - remise;
 
   pdf.setFont('helvetica', 'normal').setFontSize(10.5);
-  pdf.text("Je soussigné(e) Bailleur du logement sis " + (bail.adrBien || log.adr || '—'), MARGIN, y, { maxWidth: PAGE_W - 2 * MARGIN });
+  pdf.text("Je soussigné(e) Bailleur du " + (bail.type === 'garage' ? 'bien' : 'logement') + " sis " + (bail.adrBien || log.adr || '—'), MARGIN, y, { maxWidth: PAGE_W - 2 * MARGIN });
   y += 5;
   pdf.text("déclare avoir reçu du Locataire la somme de " + _fmt(total) + ", se décomposant comme suit :", MARGIN, y, { maxWidth: PAGE_W - 2 * MARGIN });
   y += 8;
@@ -335,7 +337,7 @@ async function _genPdfQuittanceFallbackText(c) {
   pdf.text('Loyer hors charges', MARGIN + 5, y);
   pdf.text(_fmt(hc), PAGE_W - MARGIN, y, { align: 'right' });
   y += 5;
-  pdf.text('Provisions sur charges', MARGIN + 5, y);
+  pdf.text(libelleCharges(bail, { periode: q.mois, ref: log.ref }), MARGIN + 5, y);
   pdf.text(_fmt(ch), PAGE_W - MARGIN, y, { align: 'right' });
   y += 5;
   pdf.setDrawColor(0, 0, 0).setLineWidth(0.5);
@@ -546,10 +548,10 @@ async function _genPdfBailSigne(ctx) {
   pdf.text('Conditions essentielles', MARGIN, y); y += 6;
   pdf.setFont('helvetica', 'normal').setFontSize(10.5);
   const lines = [
-    ['Logement', bail.adrBien || log.adr || '—'],
+    [bail.type === 'garage' ? 'Bien loué' : 'Logement', bail.adrBien || log.adr || '—'],
     ['Date de prise d\'effet', bail.debut || '—'],
     ['Loyer hors charges', _fmt(hc) + ' / mois'],
-    ['Provisions sur charges', _fmt(ch) + ' / mois'],
+    [libelleCharges(bail, { ref: log.ref }), _fmt(ch) + ' / mois'],
     ['Total mensuel', _fmt(total) + ' / mois'],
     ['Jour de paiement', 'le ' + (bail.jpay || '—') + ' de chaque mois'],
     ['Dépôt de garantie', _fmt(dg) + ' (reçu)']

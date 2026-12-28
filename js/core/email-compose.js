@@ -21,6 +21,7 @@
 // `window.DB`) — jamais `window.DB` nu, qui est absent en session locale et périmé après
 // réassignation de `DB`.
 import { escHtml, appDbFrom } from './utils.js';
+import { bailForfaitActifLe } from './avenant.js';
 
 // ────────────────────────────────────────────────────────────────────────────
 // Templates inline (V1) — un par type. Variables interpolées : {{path.to.value}}
@@ -32,11 +33,11 @@ const TEMPLATES = {
     subject: 'Quittance de loyer {{quittance.mois}} — {{bail.adrBien}}',
     body: `Bonjour {{locataire.civNom}},
 
-Vous trouverez ci-joint la quittance de loyer pour le mois de {{quittance.mois}} relatif au logement situé {{bail.adrBien}}.
+Vous trouverez ci-joint la quittance de loyer pour le mois de {{quittance.mois}} relatif au {{bail.objet}} situé {{bail.adrBien}}.
 
 Détail :
 - Loyer hors charges : {{quittance.hc}} €
-- Provisions sur charges : {{quittance.ch}} €
+- {{bail.libCharges}} : {{quittance.ch}} €
 - Total perçu : {{quittance.total}} €
 
 Pour toute question, n'hésitez pas à revenir vers nous.
@@ -59,7 +60,7 @@ Nous vous rappelons que votre loyer pour la période {{periode}} sera prélevé 
 
 Détail :
 - Loyer hors charges : {{bail.hc}} €
-- Provisions sur charges : {{bail.ch}} €
+- {{bail.libCharges}} : {{bail.ch}} €
 - Total dû : {{montant}} €
 
 Coordonnées de paiement :
@@ -197,12 +198,12 @@ Cordialement,
     subject: 'Bail signé — {{bail.adrBien}}',
     body: `Bonjour {{locataire.civNom}},
 
-Nous vous remercions pour la signature de votre bail concernant le logement situé {{bail.adrBien}}.
+Nous vous remercions pour la signature de votre bail concernant le {{bail.objet}} situé {{bail.adrBien}}.
 
 Vous trouverez en pièce jointe :
 - Le contrat de bail signé (PDF)
 - L'état des lieux d'entrée (PDF, si déjà réalisé)
-- La notice d'information (annexe obligatoire)
+{{bail.ligneNotice}}
 
 Quelques informations pratiques :
 - Date de prise d'effet : {{bail.debut}}
@@ -210,9 +211,7 @@ Quelques informations pratiques :
 - Date de paiement : le {{bail.jpay}} de chaque mois
 - Dépôt de garantie : {{bail.dg}} € (reçu)
 
-N'oubliez pas de souscrire votre assurance habitation (obligation légale) et de nous en transmettre l'attestation dans les meilleurs délais.
-
-Bienvenue dans votre nouveau logement.
+{{bail.phraseAssurance}}
 
 Cordialement,
 {{entite.gerant}}
@@ -263,13 +262,13 @@ Cordialement,
     subject: 'Votre bail est prêt à être signé — {{bail.adrBien}}',
     body: `Bonjour {{locataire.civNom}},
 
-Le projet de bail concernant le logement situé {{bail.adrBien}} est prêt à être signé.
+Le projet de bail concernant le {{bail.objet}} situé {{bail.adrBien}} est prêt à être signé.
 
 Détail principal :
 - Date de prise d'effet : {{bail.debut}}
 - Durée : {{dureeBail}}
 - Loyer hors charges : {{bail.hc}} €/mois
-- Provisions sur charges : {{bail.ch}} €/mois
+- {{bail.libCharges}} : {{bail.ch}} €/mois
 - Dépôt de garantie : {{bail.dg}} €
 
 Vous trouverez en pièce jointe le projet de bail complet à relire. Merci de bien vouloir nous transmettre vos éventuelles questions / remarques avant la signature.
@@ -279,7 +278,7 @@ La signature aura lieu le {{dateSignature}}{{lieuSignatureTxt}}.
 Documents à apporter le jour de la signature :
 - Pièce d'identité en cours de validité
 - Justificatif de domicile de moins de 3 mois
-- Attestation MRH (assurance habitation) ou engagement de la souscrire avant entrée
+- {{bail.attestation}} ou engagement de la souscrire avant entrée
 - Acte de cautionnement signé par le(s) garant(s) le cas échéant
 
 Cordialement,
@@ -1067,6 +1066,39 @@ function _enrichContextActe(ctx) {
   });
 }
 
+const _MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
+/**
+ * Libellé des charges du bail : « Forfait de charges » ou « Provisions sur charges », selon le régime en
+ * vigueur sur la période du document (« avril 2026 »), sinon aujourd'hui.
+ */
+export function libelleCharges(bail, { periode, ref, avenants } = {}) {
+  const m = /^(\S+)\s+(\d{4})$/.exec(String(periode || '').trim().toLowerCase());
+  const i = m ? _MOIS.indexOf(m[1]) : -1;
+  const jour = i >= 0 ? m[2] + '-' + String(i + 1).padStart(2, '0') + '-01' : new Date().toISOString().slice(0, 10);
+  let avs = avenants;
+  if (!avs && ref && typeof window !== 'undefined' && typeof window._forfaitAvenantsDuBail === 'function') {
+    try { avs = window._forfaitAvenantsDuBail(bail, ref, ''); } catch (e) { avs = undefined; }
+  }
+  return bailForfaitActifLe(bail, jour, avs) ? 'Forfait de charges' : 'Provisions sur charges';
+}
+
+/** Mots qui dépendent du bail : régime de charges, et « logement » qui ne se dit pas d'un garage. */
+function _enrichContextBail(ctx) {
+  if (!ctx || typeof ctx !== 'object') return ctx;
+  const b = (ctx.bail && typeof ctx.bail === 'object') ? ctx.bail : {};
+  const garage = b.type === 'garage';
+  return Object.assign({}, ctx, { bail: Object.assign({}, b, {
+    libCharges: libelleCharges(b, { periode: (ctx.quittance && ctx.quittance.mois) || ctx.periode, ref: ctx.logement && ctx.logement.ref }),
+    objet: garage ? 'bien' : 'logement',
+    attestation: garage ? "Attestation d'assurance" : 'Attestation MRH (assurance habitation)',
+    ligneNotice: garage ? '- Les annexes du contrat' : "- La notice d'information (annexe obligatoire)",
+    phraseAssurance: garage
+      ? "N'oubliez pas de nous transmettre votre attestation d'assurance avant la remise des clés."
+      : "N'oubliez pas de souscrire votre assurance habitation (obligation légale) et de nous en transmettre l'attestation dans les meilleurs délais.\n\nBienvenue dans votre nouveau logement."
+  }) });
+}
+
 function _enrichContextCivilite(ctx) {
   if (!ctx || typeof ctx !== 'object') return ctx;
   const enriched = Object.assign({}, ctx);
@@ -1112,7 +1144,7 @@ export function _emailCompose(type, context = {}, opts = {}) {
   }
 
   // v15.90 EM-3 — enrichit locataire + garant avec civNom, civSalut, civilitePolitesse
-  let ctx = _enrichContextCivilite(context || {});
+  let ctx = _enrichContextBail(_enrichContextCivilite(context || {}));
   // Les actes formels nomment leurs trous d'identité ; ici, et pas au cas par cas chez
   // les appelants — le Hub, l'escalade quittance et la modale d'actes passent tous par ici.
   if (acteFormel(type)) ctx = _enrichContextActe(ctx);

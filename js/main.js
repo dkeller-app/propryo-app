@@ -116,7 +116,7 @@ import * as BailPiecesExternes from './core/bail-pieces-externes.js';   // RETOU
 import { computePilotageFamilles, pilotagePay, FAMILLES as _PIL_FAMILLES, ZONES as _PIL_ZONES, FAMILLES_SI_NON_VIDES as _PIL_SI_NON_VIDES } from './core/pilotage-familles.js';
 import {
   computeDateEffetIRL, clampDateEffet, periodeInitialeBail,
-  appliquerNouvellePeriode, synchroniserPeriodeBail, cloturerBareme, cloturerPeriodeParDebut, impactCloture,
+  appliquerNouvellePeriode, synchroniserPeriodeBail, cloturerBareme, cloturerPeriodeParDebut, impactCloture, retirerBailNonCommence,
   garantirCouvertureBail, chapitrePour,
   montantSaisi, premierMontantSaisi, reancrerPeriodesDuBail,
   _premierDuMois, _premierDuMoisSuivant
@@ -183,7 +183,7 @@ import {
 
 import {
   _emailCompose, _emailTypesSupportes, _interpolateEmail,
-  _logEmailSent, _getEmailHistory, phraseRelances
+  _logEmailSent, _getEmailHistory, phraseRelances, libelleCharges
 } from './core/email-compose.js';
 
 import { openEmailModal, _buildMailtoUrl, _emHandleAction } from './components/email-modal.js';
@@ -639,6 +639,7 @@ window._baremeReancrerBail = reancrerPeriodesDuBail;
 window._montantSaisi = montantSaisi;
 window._premierMontantSaisi = premierMontantSaisi;
 window._baremeCloturer = cloturerBareme;
+window._baremeRetirerBailNonCommence = retirerBailNonCommence;   // bail supprimé avant d'avoir commencé
 window._baremeCloturerParDebut = cloturerPeriodeParDebut;   // audit 17/07 : cloture ciblee (correction avec fin)
 window._baremeGarantirCouverture = garantirCouvertureBail;
 window._baremeChapitrePour = chapitrePour;   // audit 24/08 : le chapitre d'une ecriture datee, meme bail clos
@@ -727,6 +728,7 @@ window._emailSendViaGmail = _emailSendViaGmail;
 
 // v15.87 EM-2b - PJ PDF auto-générée
 window._emailGenPdfAttachment = _emailGenPdfAttachment;
+window.libelleCharges = libelleCharges;
 window._docHtmlToNativeBlob = _docHtmlToNativeBlob;
 window._emailPdfTypesSupportedV1 = _emailPdfTypesSupportedV1;
 window._blobToBase64 = _blobToBase64;

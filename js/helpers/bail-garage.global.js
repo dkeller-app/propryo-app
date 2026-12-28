@@ -206,7 +206,7 @@
     recapRows.push([natureLabel, S(c.emplacementRecap) || '–']);
     recapRows.push(['Prise d\'effet', S(c.dateDebut) || '–']);
     recapRows.push(['Durée', S(c.dureeRecap) || '–']);
-    recapRows.push(['Loyer HC / Charges', `${S(c.loyerHC)} € / ${S(c.charges)} €`]);
+    recapRows.push(['Loyer HC / Charges', `${S(c.loyerHC)} € / ${S(c.charges)} €${c.hasCharges && c.chargesForfait ? ' (forfait)' : ''}`]);
     recapRows.push(['Dépôt de garantie', has(c.dg) ? `${S(c.dg)} € (libre — régime hors loi 89-462)` : 'À régler (libre)']);
     out.push({ type: 'table', rows: recapRows, columnStyles: { 0: { fontStyle: 'bold', fillColor: [240, 240, 240], cellWidth: 55 } } });
 
@@ -281,7 +281,10 @@
 
     // ── §5 Charges (conditionnelle) ─────────────────────────────────────────
     out.push({ type: 'h2', text: '5 — Charges' });
-    if (c.hasCharges) {
+    if (c.hasCharges && c.chargesForfait) {
+      out.push({ type: 'p', text: `Accessoirement au loyer, le LOCATAIRE verse un forfait de charges de ${S(c.charges)} € par mois, payable en même temps que le loyer. Ce forfait couvre sa quote-part des charges liées à l'usage des parties communes du parking (électricité de l'éclairage, nettoyage, entretien de la porte d'accès et de la ventilation). Il ne donne pas lieu à régularisation annuelle.` });
+      out.push({ type: 'p', text: 'Le montant du forfait ne change que par avenant signé des parties' + (S(c.notes).trim() ? ', ou dans les cas prévus aux conditions particulières (§ 15).' : '.') });
+    } else if (c.hasCharges) {
       out.push({ type: 'p', text: `Accessoirement au loyer, le LOCATAIRE rembourse au BAILLEUR sa quote-part des charges liées à l'usage des parties communes du parking (électricité de l'éclairage, nettoyage, entretien de la porte d'accès et de la ventilation). La provision mensuelle est fixée à ${S(c.charges)} €, régularisée annuellement sur justificatifs.` });
     } else {
       out.push({ type: 'p', text: 'Aucune charge n\'est due : le loyer est forfaitaire.' });

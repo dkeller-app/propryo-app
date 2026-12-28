@@ -25,6 +25,7 @@ export const GARDE = Object.freeze({
   MOINS_UN_AN: 'moins-un-an',    // IRL-REVISION R12 : date commune < 1 an après le début du bail
   TROP_JEUNE: 'trop-jeune',      // pas un verrou : la date n'est pas arrivée
   INDICE: 'indice-manquant',     // pas un verrou : l'INSEE n'a rien publié
+  LOYER_FIXE: 'loyer-fixe',      // bail garage sans indexation : le contrat ne prévoit aucune révision
   RIEN_A_REVISER: 'rien-a-reviser' // règle ANIL : l'indice connu à la date de révision est déjà appliqué
 });
 
@@ -143,6 +144,14 @@ export function gardeFouRevision(rev, ctx) {
       pourquoi: 'La première révision arrive au <b>premier anniversaire du bail</b>'
         + (quand ? ` (${quand})` : '') + '. Il n’y a rien à réviser avant : ce n’est pas un verrou, '
         + 'c’est la date qui n’est pas encore là.'
+    };
+  }
+  // Bail garage écrit par Propryo sans indexation (art. 4.2 du contrat) : aucun indice, rien à calculer.
+  if (r.etat === 'loyer-fixe') {
+    return {
+      kind: GARDE.LOYER_FIXE, peut: false, titre: 'Loyer fixe',
+      pourquoi: 'Le contrat prévoit un <b>loyer fixe</b> : aucun indice, donc aucune révision à calculer. '
+        + 'Le loyer change par avenant ou au renouvellement du contrat.'
     };
   }
   // Décision 25/09 (règle ANIL) — l'indice connu à la date de révision est déjà dans le loyer.

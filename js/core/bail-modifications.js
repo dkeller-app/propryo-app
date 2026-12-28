@@ -90,6 +90,7 @@ export const CHAMPS_BAIL = {
   garageIndexActive: { l: 'Indexation du loyer' },
   garageIndex: { l: 'Indice d\'indexation' },
   garageIndexBase: { l: 'Indice de base' },
+  garageForfaitCharges: { l: 'Charges au forfait (contrat)' },
   erpZoneRisque: { l: 'Zone à risque (ERP)' },
 };
 // Sous-champs d'un locataire suivis (le NOM compris : jamais bloqué, un avenant reste conseillé).

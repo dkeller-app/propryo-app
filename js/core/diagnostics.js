@@ -207,7 +207,21 @@ export function _estDiagApplicable(diagKey, logement) {
   // Si l'utilisateur a explicitement marqué N/A → false
   const info = _diagGet(logement, diagKey);
   if (info && info.na === true) return false;
+  // BAIL-GARAGE — loué seul, un garage n'est pas un logement (loi 89-462 non applicable) : état des risques seul, et le DPE
+  // si un chauffage est déclaré (art. R126-15 CCH). Miroir de `_diagApplicableBati` (app-part2.js, qui lit aussi DB.baux).
+  if (_lotEstGarage(logement) && diagKey !== 'erp' && !(diagKey === 'dpe' && _lotChauffageDeclare(logement))) return false;
   return entry.isApplicable(logement);
+}
+
+export function _lotEstGarage(logement) {
+  if (!logement) return false;
+  return logement._typeBail ? logement._typeBail === 'garage' : logement.typeUsage === 'garage';
+}
+export function _lotChauffageDeclare(logement) {
+  const c = logement && logement.chauffage;
+  if (!c || typeof c !== 'object') return false;
+  return ['elec', 'gaz', 'coll', 'pac', 'fioul', 'bois', 'poeleBois', 'poeleGran', 'insert', 'clim'].some(k => c[k] === true)
+    || !!String(c.label || '').trim() || !!String(c.autre || '').trim();
 }
 
 // ────────────────────────────────────────────────────────────────────────────

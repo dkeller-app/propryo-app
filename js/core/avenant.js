@@ -499,14 +499,17 @@ export function forfaitEtapes(bail, avenants) {
     .map(a => ({ date: _effetAvenant(a), forfait: _modeCharges(a).toLowerCase().indexOf('forfait') >= 0 }));
 }
 
-/** Le bail est-il au forfait de charges à `dateIso` ? Régime d'origine (avant le 1er avenant charges) = provisions. */
+/** Forfait écrit au contrat dès l'origine (bail garage, art. 5) : le régime avant le 1er avenant de charges. */
+function _forfaitOrigine(bail) { return !!bail && bail.type === 'garage' && bail.garageForfaitCharges === true; }
+
+/** Le bail est-il au forfait de charges à `dateIso` ? Régime d'origine (avant le 1er avenant charges) = provisions, sauf forfait écrit au contrat. */
 export function bailForfaitActifLe(bail, dateIso, avenants) {
   if (!bail || !dateIso) return false;
   const d = String(dateIso).slice(0, 10);
   const etapes = forfaitEtapes(bail, avenants);
   // Pas de timeline charges → fallback sur le flag global (forfait day-1 / legacy).
   if (etapes === null) return bail.chForfait === true;
-  let etat = false;
+  let etat = _forfaitOrigine(bail);
   for (const e of etapes) {
     if (e.date > d) break;
     etat = e.forfait;
@@ -522,10 +525,12 @@ export function forfaitEffetAu(bail, toIso, avenants) {
   const etapes = forfaitEtapes(bail, avenants);
   if (!etapes || !toIso) return '';
   const t = String(toIso).slice(0, 10);
-  let eff = '';
+  let eff = '', etat = _forfaitOrigine(bail);
   for (const e of etapes) {
     if (e.date > t) break;
-    eff = e.forfait ? (eff || e.date) : '';
+    if (!e.forfait) eff = '';
+    else if (!etat) eff = e.date;
+    etat = e.forfait;
   }
   return eff;
 }
