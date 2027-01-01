@@ -126,7 +126,7 @@ import { construireHistoriqueBail, enVigueur as bailHistoEnVigueur } from './cor
 // BAIL-PERIODES (v15.775) — modifier / supprimer / ajouter UNE période du barème (pur) ; l'orchestrateur est dans app-part2.js.
 import * as BaremeEdition from './core/bareme-edition.js';
 import * as BailSignatureEtatMod from './core/bail-signature-etat.js';
-import { bailSigneComplet, diffModificationsBail, reappliquerJournalBaux, journalDuBail, modificationsDuBail, valeurLisible as bailModifValeur } from './core/bail-modifications.js';
+import { bailSigneComplet, diffModificationsBail, reappliquerJournalBaux, journalDuBail, modificationsDuBail, valeurLisible as bailModifValeur, changementsContractuels, objetsAvenantDepuisChangements } from './core/bail-modifications.js';
 // HISTORIQUE-BAIL-ONGLET - popup de validation des modifications financieres du bail
 import { detecterChangementsFinanciers, dateEffetModifDefaut, redaterRevisionIRL, borneMinEffetBareme } from './core/bail-modif.js';
 // IRL-REVISION (R6/R7) — la lettre suit la révision VALIDÉE ; annuler une révision programmée.
@@ -652,7 +652,7 @@ window.BaremeEdition = BaremeEdition;   // BAIL-PERIODES : cleDePeriode / trouve
 // Modifications d'un bail signé hors avenant (journal DB.baux_evenements, migration 0054)
 // BAIL-EN-COURS-SIGNE-HORS-PROPRYO : source unique js/core/bail-signature-etat.js ; le miroir IIFE (js/helpers/bail-signature-etat.global.js) pose déjà window.BailSignatureEtat avant les app-part.
 window.BailSignatureEtat = Object.assign({}, window.BailSignatureEtat || {}, BailSignatureEtatMod);
-window.BailModifs = { bailSigneComplet, diffModificationsBail, reappliquerJournalBaux, journalDuBail, modificationsDuBail, valeurLisible: bailModifValeur };
+window.BailModifs = { bailSigneComplet, diffModificationsBail, reappliquerJournalBaux, journalDuBail, modificationsDuBail, valeurLisible: bailModifValeur, changementsContractuels, objetsAvenantDepuisChangements };
 // Course possible (audit 28/09) : le chargement cloud (hors ligne notamment) peut injecter le DB AVANT que
 // ce module soit exécuté → la réapplication de _applyDataDefaults n'a pas eu lieu. On la rejoue ici
 // (idempotente ; la ligne d'un bail verrouillé n'est jamais renvoyée au cloud, donc aucun envoi parasite).

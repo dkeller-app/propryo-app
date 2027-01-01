@@ -1,7 +1,7 @@
 
 // v15.81 — Constante version centralisée (évite désync title/footer/sidebarV4).
 // À bumper UNIQUEMENT ici + dans <title> + <em> footer legacy au boot.
-const IMMOTRACK_VERSION = '15.802';
+const IMMOTRACK_VERSION = '15.804';
 
 // Sync runtime du footer sidebar legacy (l'élément <em>v15.498</em> statique
 // dans le HTML sera écrasé au boot si la constante diffère).
@@ -4840,13 +4840,16 @@ async function _emitRemoteSignSession(ref) {
   saveDB();
   // 7bis) Signature depuis le compte (S3) : chaque locataire « compte » reçoit UN e-mail (invitation + bail à signer, ou
   // avis si son compte est actif) ; la session est rattachée à son accès. Jamais bloquant pour le reste de l'envoi.
+  let _prepCompteOk = false;
   if (_parCompte) {
-    try { bail.signatures.remoteSession.signers.forEach(s => { if (s.role === 'locataire') s.compte = true; }); await window.EspaceLoc.preparerSignature(ref, bail.signatures.remoteSession); saveDB(); }
+    try { bail.signatures.remoteSession.signers.forEach(s => { if (s.role === 'locataire') s.compte = true; }); await window.EspaceLoc.preparerSignature(ref, bail.signatures.remoteSession); saveDB(); _prepCompteOk = true; }
     catch (e) { console.warn('[signature compte]', e); showToast((/même nom|introuvable/.test(e && e.message) ? e.message + ' ' : '') + 'Bail envoyé en signature, mais l\'invitation à l\'espace locataire n\'est pas partie : la renvoyer avec « Partager le lien » sur la fiche.', 'warn', 9000); }
   }
   // 8) Partage du lien au signataire #1 via la modale multi-canal (suivants : relance manuelle). Locataire « compte » :
-  // rien à partager, l'e-mail est parti (la modale le dit).
-  _openBailSignShareModal(ref, 0);
+  // rien à partager : preparerSignature a déjà envoyé l'invitation (ou affiché le lien et la raison de l'échec). Rouvrir ici la
+  // relance RENVOYAIT une 2e invitation au 1er locataire, qui annulait la 1re (audit 27/12) → seulement hors « compte ».
+  const _sg0 = bail.signatures.remoteSession && bail.signatures.remoteSession.signers && bail.signatures.remoteSession.signers[0];
+  if (!(_prepCompteOk && _sg0 && _sg0.compte)) _openBailSignShareModal(ref, 0);
   delete window.__remoteBailStaging[ref];
   showToast('📨 Bail envoyé en signature', 'ok', 4000);
   _refreshAfterMutation();
@@ -16725,8 +16728,9 @@ function _applyFieldHighlight(input, isDiff, snapVal, fieldLabel) {
     input.classList.add('field-modified-since-sig');
     const snapDisplay = snapVal === '' || snapVal == null ? '(vide)'
       : (typeof snapVal === 'boolean' ? (snapVal ? 'coché' : 'décoché')
-      : String(snapVal));
-    const tooltipMsg = `🟠 Modifié depuis la signature\nValeur signée : ${snapDisplay}`;
+      // Montants du bail (loyer, charges, dépôt) : en euros, comme partout ailleurs dans l'app.
+      : ((/^b-(hc|ch|dg)$/.test(input.id) && !isNaN(+snapVal) && typeof fmt === 'function') ? fmt(+snapVal) : String(snapVal)));
+    const tooltipMsg = `Modifié depuis la signature\nValeur signée : ${snapDisplay}`;
     input.title = tooltipMsg;
     if (!badge) {
       badge = document.createElement('span');
@@ -16734,11 +16738,12 @@ function _applyFieldHighlight(input, isDiff, snapVal, fieldLabel) {
       badge.setAttribute('data-for', input.id);
       wrap.appendChild(badge);
     }
-    badge.textContent = `🟠 signé : ${snapDisplay.length > 20 ? snapDisplay.slice(0,18)+'…' : snapDisplay}`;
+    // Lisible (31/12) : « Valeur signée : … » sous le champ, en texte normal (plus de pastille 9 px tronquée à 18 caractères).
+    badge.innerHTML = 'Valeur signée : <b>' + escHtml(snapDisplay.length > 80 ? snapDisplay.slice(0,78)+'…' : snapDisplay) + '</b>';
     badge.title = tooltipMsg;
   } else {
     input.classList.remove('field-modified-since-sig');
-    if (input.title && input.title.startsWith('🟠 Modifié')) input.title = '';
+    if (input.title && (input.title.startsWith('Modifié depuis la signature') || input.title.startsWith('🟠 Modifié'))) input.title = '';
     if (badge) badge.remove();
   }
 }
@@ -16781,6 +16786,9 @@ function _highlightBailFormDiffs(bail) {
   _BAIL_FIELD_MAP.forEach(([inputId, fieldName, type]) => {
     const inp = el(inputId);
     if (!inp) return;
+    // Champ ABSENT de la version signée (pas saisi à la signature) : rien à comparer. Sinon la valeur par défaut que le
+    // formulaire affiche passait pour une « modification depuis la signature » (démo D-101 : 14 faux écarts sur 15, 31/12).
+    if (!Object.prototype.hasOwnProperty.call(snap, fieldName)) { _applyFieldHighlight(inp, false, ''); return; }
     const curVal = type === 'checkbox' ? !!inp.checked : (inp.value || '');
     const snapVal = type === 'checkbox' ? !!snap[fieldName] : (snap[fieldName] || '');
     const isDiff = String(curVal) !== String(snapVal);
@@ -16790,7 +16798,8 @@ function _highlightBailFormDiffs(bail) {
     if (!inp.id) inp.id = inputId;
   });
   // 2) Locataires dynamiques (.loc-X data-i=N → snap.locataires[N].X)
-  const locFieldMap = { 'loc-nom':'nom', 'loc-email':'email', 'loc-tel':'tel', 'loc-ddn':'ddn', 'loc-lieu':'lieuNaiss', 'loc-civ':'civilite', 'loc-adr-prec':'adressePrecedente' };
+  // Téléphone et e-mail : coordonnées, pas des clauses du contrat (31/12) → jamais marqués ni comptés (voir COORDONNEES_LOCATAIRE).
+  const locFieldMap = { 'loc-nom':'nom', 'loc-ddn':'ddn', 'loc-lieu':'lieuNaiss', 'loc-civ':'civilite', 'loc-adr-prec':'adressePrecedente' };
   const snapLocs = snap.locataires || (snap.nom ? [{nom:snap.nom, ddn:snap.ddn, lieuNaiss:snap.lieuNaiss}] : []);
   Object.keys(locFieldMap).forEach(cls => {
     document.querySelectorAll('#b-locs-list .' + cls).forEach(inp => {
@@ -16832,9 +16841,9 @@ function _highlightBailFormDiffs(bail) {
     const titleEl = el('m-bail-title');
     const nb = document.createElement('div');
     nb.id = 'bail-form-diff-banner';
-    let html = `🟠 <b>Bail signé le ${sigDate}</b>`;
-    if (wasBackfilled) html += ` <span style="font-weight:normal;color:#666">(snapshot initialisé rétroactivement)</span>`;
-    if (modCount > 0) html += ` — ${modCount} champ(s) modifié(s) depuis la signature (surlignés ci-dessous, hover pour la valeur signée).`;
+    let html = `<b>Bail signé le ${sigDate}</b>`;
+    if (wasBackfilled) html += ` <span style="color:var(--t3)">(version signée reconstituée)</span>`;
+    if (modCount > 0) html += ` · ${modCount} modification${modCount > 1 ? 's' : ''} depuis la signature`;
     if (compoCheck.changed) {
       // Bail verrouillé au cloud : rien n'est réinitialisé — le changement est enregistré dans l'historique.
       html += bail.signatures.locked
@@ -18390,6 +18399,8 @@ function _ddtControleSaveBail({ bailExistant, pendingVal, today }) {
 }
 
 function saveBail() {
+  // « Enregistrer sans avenant » (proposition d'avenant, Didier 31/12) : relance de CET enregistrement, question déjà posée.
+  const _sansAvenant = window._bailSaveSansAvenant === true; window._bailSaveSansAvenant = false;
   // M1 (audit 17/07) : consommer la validation EN TÊTE — si le save abandonne plus loin
   // (confirm composition, DDT, DPE, Visale, dates…), rien ne doit rester armé : la
   // prochaine édition financière repassera par la popup (comportement sain).
@@ -18480,7 +18491,7 @@ function saveBail() {
       const ancLoc = (bailExistant.locataires||[{nom:bailExistant.nom||'?'}]).map(l=>l.nom).join(', ');
       // Statut 06/10 : fin de l'ancien bail (et sa source) + dépôt de l'ancien locataire encore détenu.
       const _rebailTxt = _rebailConfirmTexte(bailExistant, _debut, (DB.logements.find(x => x.ref === ref) || {}).dg);
-      if(!confirm2(`⚠️ Le logement ${_logLabelRef(ref)} a déjà un bail actif.\n\nLocataire actuel : ${ancLoc}\nNouveau locataire : ${locs.map(l=>l.nom).join(', ')}\n\nL'ancien bail sera archivé automatiquement.${_rebailTxt}\n\nConfirmer la création du nouveau bail ?`)) return;
+      if(!_sansAvenant && !confirm2(`⚠️ Le logement ${_logLabelRef(ref)} a déjà un bail actif.\n\nLocataire actuel : ${ancLoc}\nNouveau locataire : ${locs.map(l=>l.nom).join(', ')}\n\nL'ancien bail sera archivé automatiquement.${_rebailTxt}\n\nConfirmer la création du nouveau bail ?`)) return;
       _archiverAncien = true;
     }
   }
@@ -18546,7 +18557,7 @@ function saveBail() {
   // VISALE-GMBI : le choix explicite de la garantie rend ce cas impossible depuis l'interface ; s'il
   // survient quand même (données anciennes), on AVERTIT au lieu de bloquer (jamais bloquer un enregistrement).
   if (!_pendingVal && bail.garant && bail.visale && String(bail.visale.visaId||'').trim()) {
-    if (!confirm2('Ce bail porte à la fois un garant et une garantie Visale.\n\nLe cumul est interdit : le cautionnement est nul si le bailleur a souscrit une autre garantie (art. 22-1 loi n° 89-462), et Visale ne peut pas être cumulée avec une autre caution.\n\nEnregistrer quand même ?')) return;
+    if (!_sansAvenant && !confirm2('Ce bail porte à la fois un garant et une garantie Visale.\n\nLe cumul est interdit : le cautionnement est nul si le bailleur a souscrit une autre garantie (art. 22-1 loi n° 89-462), et Visale ne peut pas être cumulée avec une autre caution.\n\nEnregistrer quand même ?')) return;
   }
   // VISALE-GMBI : contrôles du visa rappelés à l'enregistrement (le loyer se saisit APRÈS la garantie).
   // Un seul avertissement non bloquant (confirm2) : un toast serait écrasé par « Bail enregistré ».
@@ -18558,7 +18569,7 @@ function saveBail() {
     const _vMsg = [];
     if (_vc && _vc.depasse) _vMsg.push(`• Loyer charges comprises ${fmt(_vc.depasse.loyerCC)}, supérieur au loyer maximum du visa (${fmt(_vc.depasse.loyerMax)}) : le visa ne couvre pas ce loyer.`);
     if (_vc && _vc.expire && _ext.action !== 'declarer' && (isNewBail || !(DB.baux[ref] && DB.baux[ref].signatures && DB.baux[ref].signatures.signedAt))) _vMsg.push(`• Visa expiré depuis le ${fd(_vc.expire.validite)} : le bail doit être signé avant la fin de validité du visa.`);
-    if (_vMsg.length && !confirm2('Garantie Visale :\n\n' + _vMsg.join('\n') + '\n\nLe locataire doit demander un nouveau visa sur visale.fr.\n\nEnregistrer quand même ?')) return;
+    if (_vMsg.length && !_sansAvenant && !confirm2('Garantie Visale :\n\n' + _vMsg.join('\n') + '\n\nLe locataire doit demander un nouveau visa sur visale.fr.\n\nEnregistrer quand même ?')) return;
   }
   // BAIL SIGNÉ HORS PROPRYO : confirmation AVANT toute écriture (l'archivage de l'ancien bail juste dessous en est une). Pas de 2ᵉ
   // confirmation au 2ᵉ passage (validation financière franchie).
@@ -18600,6 +18611,23 @@ function saveBail() {
   // d'un terme FINANCIER (hc/ch/dg) : popup de validation obligatoire (ancien → nouveau,
   // date d'effet Q1, motif). Le save est suspendu ; _bailValidConfirm relance saveBail
   // avec _bailValidPending rempli. Création (isNewBail) : jamais de popup.
+  // PROPOSITION D'AVENANT (Didier 31/12) — un changement du CONTRAT d'un bail signé (loyer, charges, durée, parties…) :
+  // Propryo propose l'avenant AVANT la validation financière ci-dessous (date d'effet, motif) — avec l'avenant, rien n'est
+  // enregistré ici, inutile de les demander. « Enregistrer sans avenant » relance saveBail (_sansAvenant) ; la relance de la
+  // validation financière (_pendingVal) ne repose pas la question. Coordonnées et suivi de fin de bail : jamais de question.
+  if (!_sansAvenant && !_pendingVal && !isNewBail && !_resetSignaturesAfterSave && !_ext.action && window.BailModifs && DB.baux[ref] && window.BailModifs.bailSigneComplet(DB.baux[ref])) {
+    const _BMa = window.BailModifs;
+    const _baseA = (window._bailFormInitial && window._bailFormInitial.ref === ref) ? window._bailFormInitial.data : DB.baux[ref];
+    const _diffA = _BMa.diffModificationsBail(_baseA, bail);
+    // Repli (module d'une autre version, sans changementsContractuels) : tout changement non `vie` → la question est posée quand même.
+    const _contratA = typeof _BMa.changementsContractuels === 'function' ? _BMa.changementsContractuels(_diffA) : _diffA.filter(function(c){ return c && !c.vie; });
+    if (_contratA.length) {
+      const _sgA = DB.baux[ref].signatures;
+      const _dA = (function(){ const d = new Date(_sgA.signedAt); return isNaN(d) ? '' : fd(_isoLocal(d)); })();
+      _bailProposerAvenant(ref, bail, _contratA, _dA, _sgA.mode === 'externe' ? 'Bail signé hors Propryo' : 'Bail signé');
+      return;
+    }
+  }
   const _prevFin = (!isNewBail && DB.baux[editRef] && !DB.baux[editRef]._deleted) ? DB.baux[editRef] : null;
   // Capturé AVANT l'écriture : le barème en a besoin pour re-ancrer les périodes de ce bail si
   // la date de début vient de changer (cf. plus bas).
@@ -18667,13 +18695,8 @@ function saveBail() {
     const _chg = _BM.diffModificationsBail(_base, bail);
     if (_chg.length) {
       const _sgPrev = DB.baux[ref].signatures;
-      const _dSig = (function(){ const d = new Date(_sgPrev.signedAt); return isNaN(d) ? '' : fd(_isoLocal(d)); })();
-      const _liste = _chg.slice(0, 6).map(function(c){ return '• ' + c.libelle + ' : ' + _BM.valeurLisible(c.champ, c.avant) + ' → ' + _BM.valeurLisible(c.champ, c.apres); }).join('\n') + (_chg.length > 6 ? '\n• … et ' + (_chg.length - 6) + ' autre(s)' : '');
-      // Changement de PARTIE dans CET enregistrement → rappel explicite (jamais un blocage).
-      const _partie = _chg.some(function(c){ return /^(garant2?|entity|signataires|locataires)$|^locataires\.\d+\.nom$/.test(c.champ); });
-      if (!confirm2((_sgPrev.mode === 'externe' ? 'Bail signé hors Propryo' : 'Bail signé') + (_dSig ? ' le ' + _dSig : '') + ' : les modifications sont enregistrées dans l\'app (fiche, quittances, relances…) et dans l\'historique du bail.\n\nLe bail signé reste inchangé. Pour leur donner une valeur contractuelle, établir un avenant.'
-        + (_partie ? '\n\n⚠ Changement de partie (locataire, garant ou bailleur) : juridiquement, il doit être formalisé par un avenant signé.' : '')
-        + '\n\n' + _liste + '\n\nEnregistrer ?')) return;
+      // Changement du contrat : l'avenant a été proposé plus haut (avant la validation financière). Ici, il est enregistré
+      // sans avenant, comme l'utilisateur l'a choisi : historique du bail, bail signé inchangé.
       const _logPrev = DB.logements.find(l => l.ref === ref);
       _journalSnap = { bail: JSON.parse(JSON.stringify(DB.baux[ref])), log: _logPrev ? JSON.parse(JSON.stringify(_logPrev)) : null,
         logIdx: _logPrev ? DB.logements.indexOf(_logPrev) : -1, bareme: JSON.parse(JSON.stringify(DB.loyerBareme || [])),
@@ -18820,7 +18843,9 @@ function saveBail() {
   // (date passée) en base → faux « fin de bail — échéance dépassée » sur le Pilotage. Ne retire que les
   // events AUTO de ce lot ; les events manuels et faits sont préservés.
   try { _cleanupBailAgendaEvents(ref); agendaAutoSync(); } catch(e) { console.warn('[saveBail] agenda', e); }
-  if (_journalModif) {
+  // Coordonnées seules (téléphone, e-mail) : ni historique du bail ni avenant à proposer → simple « Bail enregistré » (audit v15.804).
+  const _jContrat = _journalModif && (!_BM || typeof _BM.changementsContractuels !== 'function' || _BM.changementsContractuels(_journalModif.changements).length > 0);
+  if (_jContrat) {
     showToast('Modifications enregistrées dans l\'historique du bail. Le bail signé reste inchangé.', 'ok', 9000,
       ' <button class="btn bs" style="margin-left:6px" onclick="_avenantOpen(\'' + _lyQ(ref) + '\')">Créer un avenant</button>');
   } else if (_ext.action === 'retirer') showToast('Bail enregistré : « signé hors Propryo » retiré (déclaration conservée dans l\'historique)', 'ok', 7000);
@@ -19198,7 +19223,7 @@ function renderStructureAsHTML(structure, opts) {
 
   const wrapIfMod = (html, i) => {
     if (!modSet || !modSet.has(i)) return html;
-    return `<div data-block-modified="true" style="background:#fef3c7;border-left:3px solid #f59e0b;padding:6px 10px;margin:4px 0;border-radius:4px;position:relative">${html}<span style="position:absolute;top:4px;right:8px;font-size:9px;color:#92400e;font-weight:bold;background:#fff;padding:1px 6px;border-radius:8px;border:1px solid #f59e0b">🟠 modifié depuis signature</span></div>`;
+    return `<div data-block-modified="true" style="background:rgba(255,90,60,.08);border-left:3px solid #ff5a3c;padding:6px 10px;margin:4px 0;border-radius:4px;position:relative">${html}<span class="no-print" style="position:absolute;top:4px;right:8px;font-size:11px;color:#b9381c;font-weight:600;background:#fff;padding:1px 8px;border-radius:8px;border:1px solid #ffc9bc">Modifié depuis la signature</span></div>`;
   };
 
   // Mode flow continu : juste les blocs concaténés sans wrapper
@@ -22877,7 +22902,7 @@ function previewBailData(bail, log, ref, opts) {
   var diffBanner = '';
   if (modifiedCount > 0) {
     var sigDate = bail.signatures && bail.signatures.signedAt ? fd(bail.signatures.signedAt.slice(0,10)) : '?';
-    diffBanner = '<div class="no-print" style="position:sticky;top:36px;z-index:9000;background:#fef3c7;border:2px solid #f59e0b;border-radius:6px;padding:10px 14px;margin:6px auto;max-width:900px;font-size:11.5pt;color:#92400e;font-weight:bold">\ud83d\udfe0 Bail sign\u00e9 le '+sigDate+' \u2014 '+modifiedCount+' bloc(s) modifi\u00e9(s) depuis la signature (surlign\u00e9s ci-dessous). Cliquer sur \ud83d\udcdc \u00ab Voir bail sign\u00e9 \u00bb pour revoir la version originale fig\u00e9e.</div>';
+    diffBanner = '<div class="no-print" style="position:sticky;top:36px;z-index:9000;background:#fff1ec;border-left:4px solid #ff5a3c;border-radius:6px;padding:10px 14px;margin:6px auto;max-width:900px;font-size:11.5pt;color:#1f2937;font-weight:600">Bail sign\u00e9 le '+sigDate+' \u2014 '+modifiedCount+' bloc(s) modifi\u00e9(s) depuis la signature (surlign\u00e9s ci-dessous). Cliquer sur \ud83d\udcdc \u00ab Voir bail sign\u00e9 \u00bb pour revoir la version originale fig\u00e9e.</div>';
   } else if (structuralChange) {
     diffBanner = '<div class="no-print" style="position:sticky;top:36px;z-index:9000;background:#fee2e2;border:2px solid #dc2626;border-radius:6px;padding:10px 14px;margin:6px auto;max-width:900px;font-size:11.5pt;color:#991b1b;font-weight:bold">\u26a0\ufe0f Modification structurelle d\u00e9tect\u00e9e (composition locataire/garant). Le bail diff\u00e8re significativement de la version sign\u00e9e \u2014 r\u00e9initialisation des signatures recommand\u00e9e avant nouvelle signature.</div>';
   } else if (opts.useSnapshot) {
@@ -23174,6 +23199,64 @@ function _avenantRender(){ var prev=document.getElementById('av-preview'); if(!p
   _docRenderSandboxed(prev, _avenantDocPageHtml(ref||_avenantState.ref), 'Aperçu de l’avenant', _avenantFrameCss());
   _avenantLoyerFeedback();
 }
+// PROPOSITION D'AVENANT (Didier 31/12) — « modifier le bail, en théorie c'est un avenant » : quand « Modifier le bail »
+// change le CONTRAT d'un bail signé (loyer, charges, durée, parties…), Propryo propose l'avenant au lieu d'une simple
+// phrase dans une confirmation. Trois choix : préparer l'avenant (pré-rempli ; le changement s'applique à sa signature,
+// le formulaire n'est pas enregistré), enregistrer sans avenant (jamais bloquer : historique du bail, bail signé inchangé),
+// annuler. Bail garage : l'avenant n'existe pas encore → seulement « Enregistrer » / « Annuler », dit tel quel.
+function _bailProposerAvenant(ref, bail, contrat, dSig, quoi){
+  var BM=window.BailModifs||{};
+  // Type ENREGISTRÉ aussi (c'est lui que _avenantOpen teste) : bail garage dont on change le type dans le formulaire → pas d'avenant.
+  var garage=!!((bail&&bail.type==='garage')||(DB.baux&&DB.baux[ref]&&DB.baux[ref].type==='garage'));
+  var avDispo=!garage&&!!window.AvenantRegistre&&typeof _avenantOpen==='function';
+  // Contexte = bail ENREGISTRÉ : le formulaire n'émet pas `chForfait` → un bail au forfait aurait été pré-rempli « provisions » (audit v15.804).
+  var pre=(avDispo&&typeof BM.objetsAvenantDepuisChangements==='function')?BM.objetsAvenantDepuisChangements(contrat, (DB.baux&&DB.baux[ref])||bail):{objets:[],autres:contrat};
+  // Montants (loyer, charges, dépôt) en euros ; le reste comme l'historique du bail l'affiche.
+  var lis=function(c,v){
+    if(c.fin&&v!==''&&v!=null&&!isNaN(+v)&&typeof fmt==='function') return escHtml(fmt(+v));
+    return escHtml(typeof BM.valeurLisible==='function'?BM.valeurLisible(c.champ,v):(v==null?'':String(v)));
+  };
+  var lignes=contrat.slice(0,6).map(function(c){ return '<li>'+escHtml(c.libelle||c.champ)+' : <b>'+(lis(c,c.avant)||'(vide)')+'</b> → <b>'+(lis(c,c.apres)||'(vide)')+'</b></li>'; }).join('')
+    +(contrat.length>6?'<li>… et '+(contrat.length-6)+' autre'+(contrat.length-6>1?'s':'')+'</li>':'');
+  var partie=contrat.some(function(c){ return /^(garant2?|entity|signataires|locataires)$|^locataires\.\d+\.nom$/.test(c.champ); });
+  var eur=function(v){ return typeof fmt==='function'?fmt(+v):(v+' €'); };
+  var NOMS={ loyer:function(d){ return 'loyer '+eur(d.nouveau); }, charges:function(d){ return 'charges '+eur(d.montant); },
+    duree:function(d){ return 'terme au '+(typeof fd==='function'?fd(d.fin):d.fin); }, paiement:function(d){ return 'paiement le '+d.jour; } };
+  var prepLib=pre.objets.length?('Préparer l\'avenant (déjà rempli : '+pre.objets.map(function(o){ return NOMS[o.k]?NOMS[o.k](o.data||{}):o.k; }).join(', ')+')'):'Préparer l\'avenant';
+  var txt=avDispo
+    ?'Pour que ce changement engage le locataire, il faut un avenant signé par les parties. Il s\'applique à sa signature.'
+    :(garage?'Avenant pour un bail garage : pas encore disponible. Le changement peut être enregistré dans l\'app ; le bail signé reste inchangé.'
+            :'Module avenant non chargé (rafraîchir la page pour préparer un avenant). Le changement peut être enregistré dans l\'app ; le bail signé reste inchangé.');
+  var x=document.getElementById('ov-bail-avenant'); if(x) x.remove();
+  var ov=document.createElement('div'); ov.className='ov'; ov.id='ov-bail-avenant';   // clic dehors : ne ferme pas (règle v15.268)
+  ov.innerHTML='<div class="modal bav-modal" role="dialog" aria-modal="true" aria-labelledby="bav-titre">'
+    +'<div class="m-head"><h3 id="bav-titre">Ce changement modifie le bail signé</h3><button class="m-close" onclick="document.getElementById(\'ov-bail-avenant\').remove()" aria-label="Fermer">✕</button></div>'
+    +'<div class="m-body">'
+    +'<ul class="bav-liste">'+lignes+'</ul>'
+    +'<p class="bav-txt">'+escHtml(quoi||'Bail signé')+(dSig?' le '+escHtml(dSig):'')+'. '+txt+'</p>'
+    +(partie?'<p class="bav-txt"><b>Changement de partie</b> (locataire, garant ou bailleur) : juridiquement, il doit être formalisé par un avenant signé.</p>':'')
+    +(avDispo&&pre.autres.length?'<p class="bav-txt">À décrire dans l\'avenant : '+escHtml(pre.autres.map(function(a){return a.libelle||a.champ;}).join(', '))+'.</p>':'')
+    +'<div class="bav-btns">'
+    +(avDispo?'<button type="button" class="btn bp" onclick="_bailAvenantPreparer(\''+_lyQ(ref)+'\')">'+escHtml(prepLib)+'</button>':'')
+    +'<button type="button" class="btn bs" onclick="_bailEnregistrerSansAvenant()">'+(avDispo?'Enregistrer sans avenant':'Enregistrer')+'</button>'
+    +'<button type="button" class="btn bav-annuler" onclick="document.getElementById(\'ov-bail-avenant\').remove()">Annuler</button>'
+    +'</div>'
+    +(avDispo?'<p class="bav-note">Sans avenant, le changement est enregistré dans l\'app (fiche, quittances, relances) et dans l\'historique du bail ; le bail signé reste inchangé. Avec l\'avenant, le formulaire n\'est pas enregistré : le changement s\'applique à la signature de l\'avenant.</p>':'')
+    +'</div></div>';
+  window._bailAvenantPre={ ref:ref, objets:pre.objets };
+  document.body.appendChild(ov);
+}
+function _bailEnregistrerSansAvenant(){
+  var o=document.getElementById('ov-bail-avenant'); if(o) o.remove();
+  window._bailSaveSansAvenant=true;
+  try { saveBail(); } finally { window._bailSaveSansAvenant=false; }
+}
+function _bailAvenantPreparer(ref){
+  var p=window._bailAvenantPre||{}; window._bailAvenantPre=null;
+  var o=document.getElementById('ov-bail-avenant'); if(o) o.remove();
+  _closeBailWizard();
+  _avenantOpen(ref, { preremplir: p.ref===ref ? (p.objets||[]) : [] });
+}
 function _avenantOpen(ref, opts){
   var bail=DB.baux&&DB.baux[ref]; if(!bail){ showToast('Bail introuvable','err'); return; }
   // AUDIT AVENANT 27/09 — le modèle est rédigé pour un bail d'HABITATION (loi 89-462, en-tête,
@@ -23273,6 +23356,8 @@ function _avenantOpen(ref, opts){
    '</div>';
   _avenantBuildGrid(); _avenantBuildGroups();
   if(_brouillon) _avenantRestaurer(_brouillon);
+  // Proposition d'avenant depuis « Modifier le bail » (31/12) : objets pré-remplis (loyer, charges, durée, jour de paiement).
+  else if(opts&&Array.isArray(opts.preremplir)&&opts.preremplir.length) _avenantRestaurer({ objets: opts.preremplir });
   // DOC-3 : ouvrir AVANT de rendre. Le cadre sandboxé se mesure au chargement ; chargé dans
   // une modale encore cachée, son document n'est jamais mis en page et l'aperçu reste tronqué.
   openM('ov-avenant');

@@ -247,7 +247,7 @@
         signedAt: at, signedBailleurAt: at, signedLocataireAt: at, locked: true };
     }
     function bail(o) {
-      var b = Object.assign({ typeContrat: 'nouveau', jpay: '5', quittanceDemandee: false, garant: null, garant2: null }, o);
+      var b = Object.assign({ typeContrat: 'initial', jpay: '5', quittanceDemandee: false, garant: null, garant2: null }, o);
       b.nom = b.locataires[0].nom; b.ddn = b.locataires[0].ddn; b.lieuNaiss = b.locataires[0].lieuNaiss;
       b.dateSignaturePrevue = o.dateSignature;
       b.signatures = signe(o.dateSignature, o.entity === SCI ? GERANTE : PERSO, b.locataires.map(function (l) { return l.nom; }));
@@ -294,7 +294,7 @@
     // Dépôts des anciens locataires RESTITUÉS (restitution enregistrée = `dgRestitueAt`, règle unique _dgRestitutionEnregistree) :
     // le virement correspondant est dans les mouvements (catégorie « Dépôt de garantie (reçu / restitué) »).
     function ancien(ref, type, debut, fin, finEff, hc, ch, dg, l, restitue, retenu, le) {
-      return { ref: ref, entity: SCI, type: type, typeContrat: 'nouveau', debut: debut, fin: fin, finEffective: finEff, hc: hc, ch: ch, dg: dg,
+      return { ref: ref, entity: SCI, type: type, typeContrat: 'initial', debut: debut, fin: fin, finEffective: finEff, hc: hc, ch: ch, dg: dg,
         irl: '', jpay: '5', locataires: [l], nom: l.nom, finMotif: 'Congé du locataire', _archivedAt: finEff, _archivedAuto: false,
         dgRestitue: restitue, dgRetenu: retenu, dgRestitueAt: le };
     }

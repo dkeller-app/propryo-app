@@ -98,6 +98,45 @@ export const CHAMPS_LOCATAIRE = {
   nom: 'Nom', civilite: 'Civilité', ddn: 'Date de naissance', lieuNaiss: 'Lieu de naissance',
   tel: 'Téléphone', email: 'E-mail', adressePrecedente: 'Adresse précédente',
 };
+// COORDONNÉES (Didier 31/12) : téléphone et e-mail ne sont PAS des clauses du contrat. Toujours journalisés sur un bail
+// signé verrouillé (sinon perdus au rechargement), mais marqués `vie` : jamais comptés comme « modification du bail signé »,
+// jamais d'avenant proposé, jamais dans la carte. ⚠ Le SERVEUR (public._el_email_du_locataire, 0059) lit l'e-mail sur la
+// ligne public.baux, figée une fois le bail verrouillé : il ne voit pas le journal (audit v15.804, à traiter côté base).
+export const COORDONNEES_LOCATAIRE = Object.freeze(['tel', 'email']);
+/** Chemin d'une coordonnée de locataire (`locataires.N.tel|email`) : règle de sens, vaut aussi pour les entrées d'avant le marqueur `vie`. */
+export function estCoordonnee(champ) {
+  return /^locataires\.\d+\.(tel|email)$/.test(String(champ || ''));
+}
+// Champs du formulaire qui ne sont PAS des clauses du contrat (fin de bail, suivi) : enregistrés et montrés comme avant,
+// mais aucun avenant n'est proposé quand ils changent (Didier 31/12 : « modifier le bail = avenant » vaut pour le contrat).
+export const HORS_CONTRAT = Object.freeze(['dgVerse', 'quittanceDemandee', 'finEffective', 'finMotif', 'locNouvelleAdr', 'dgRestitue', 'dgRetenu', 'finNotes']);
+
+/** Changements qui touchent le CONTRAT signé (ceux pour lesquels un avenant est proposé). */
+export function changementsContractuels(changements) {
+  return (Array.isArray(changements) ? changements : []).filter(c => c && !c.vie && !estCoordonnee(c.champ) && !HORS_CONTRAT.includes(c.champ));
+}
+
+/**
+ * Objets d'avenant pré-remplis depuis les changements du formulaire (mêmes identifiants que l'écran d'avenant).
+ * Seuls les objets que l'avenant sait écrire sont pré-remplis ; le reste est à décrire dans l'avenant.
+ * @returns {{ objets: Array<{k, data}>, autres: Array<{champ, libelle}> }}
+ */
+export function objetsAvenantDepuisChangements(changements, bail) {
+  const objets = [], autres = [];
+  for (const c of changementsContractuels(changements)) {
+    const v = c.apres == null ? '' : c.apres;
+    if (c.champ === 'hc' && Number(v) > 0) objets.push({ k: 'loyer', data: { nouveau: String(v) } });
+    else if (c.champ === 'ch' && Number(v) > 0) objets.push({ k: 'charges', data: { mode: (bail && bail.chForfait) ? 'Passage au forfait de charges' : 'Révision du montant des provisions', montant: String(v) } });
+    else if (c.champ === 'fin' && /^\d{4}-\d{2}-\d{2}/.test(String(v))) {
+      // Terme avancé : ce n'est pas une prorogation (audit v15.804).
+      const plusTot = /^\d{4}-\d{2}-\d{2}/.test(String(c.avant || '')) && String(v).slice(0, 10) < String(c.avant).slice(0, 10);
+      objets.push({ k: 'duree', data: { act: plusTot ? 'Fixation d\'une nouvelle échéance' : 'Prorogation du bail', fin: String(v).slice(0, 10) } });
+    }
+    else if (c.champ === 'jpay' && String(v) !== '') objets.push({ k: 'paiement', data: { jour: String(v) } });
+    else autres.push({ champ: c.champ, libelle: c.libelle });
+  }
+  return { objets, autres };
+}
 
 // VIE DU BAIL (chantier clôture/relocation, option B2 validée Didier 28/09) — champs écrits sur un bail
 // signé PAR D'AUTRES ÉCRANS que « Modifier le bail » (assistant de départ, restitution du dépôt de
@@ -217,8 +256,10 @@ export function diffModificationsBail(prev, next) {
   for (let i = 0; i < Math.min(lp.length, ln.length); i++) {
     for (const [k, lib] of Object.entries(CHAMPS_LOCATAIRE)) {
       if (memeValeur(lp[i] && lp[i][k], ln[i] && ln[i][k], k)) continue;
-      out.push({ champ: 'locataires.' + i + '.' + k, libelle: lib + ' de ' + _designation(ln[i]),
-        avant: lp[i] && lp[i][k] !== undefined ? lp[i][k] : null, apres: ln[i] && ln[i][k] !== undefined ? ln[i][k] : null });
+      const c = { champ: 'locataires.' + i + '.' + k, libelle: lib + ' de ' + _designation(ln[i]),
+        avant: lp[i] && lp[i][k] !== undefined ? lp[i][k] : null, apres: ln[i] && ln[i][k] !== undefined ? ln[i][k] : null };
+      if (COORDONNEES_LOCATAIRE.includes(k)) c.vie = true;
+      out.push(c);
     }
   }
   return out;
@@ -359,7 +400,7 @@ export function journalDuBail(journal, cle, bail) {
  * v15.690, I-2). La réapplication, elle, utilise TOUTES les entrées (journalDuBail).
  */
 export function modificationsDuBail(journal, cle, bail) {
-  return journalDuBail(journal, cle, bail).filter(e => (e.changements || []).some(c => c && !c.vie));
+  return journalDuBail(journal, cle, bail).filter(e => (e.changements || []).some(c => c && !c.vie && !estCoordonnee(c.champ)));
 }
 
 /**

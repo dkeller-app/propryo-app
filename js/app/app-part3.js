@@ -1306,6 +1306,12 @@ function _bootDataJobs() {
   // sur une PASTILLE de l'entrée de menu « Loyers » (_lyBadgeCount → _renderInboxSurfaces).
   // BAIL-SIGNATURE-DISTANCE C3 (Task 12) : poll des sessions de signature distance en attente.
   setTimeout(() => { try { _pollRemoteSignSessions({ force: true }); } catch (e) {} }, 2500);
+  // Audit 27/12 : la fin d'une signature à distance n'était récupérée qu'au démarrage, à l'ouverture de la fiche ou sur
+  // « Vérifier » — le bail restait « en attente » (ni scellé, ni publié au locataire) tant que le bailleur ne rouvrait rien,
+  // alors que la fiche annonce une mise à jour toutes les ~30 s. Vérification périodique (throttle 30 s de la fonction ;
+  // rien n'est appelé sans session en cours) et au retour sur l'onglet.
+  setInterval(() => { try { if (document.visibilityState === 'visible') _pollRemoteSignSessions({}); } catch (e) {} }, 30000);
+  document.addEventListener('visibilitychange', () => { try { if (document.visibilityState === 'visible') _pollRemoteSignSessions({}); } catch (e) {} });
   // v14.52 BUG-ENT-ORPHANS-CLEANUP Phase 1 : audit des rattachements orphelins
   // (logements/baux/quittances/mouvements pointant vers une entité inactive).
   // Délai 2200ms pour laisser le dashboard se rendre + ne pas trop spammer.

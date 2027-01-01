@@ -17,6 +17,7 @@
 
 // Le dépôt VERSÉ : définition unique (R-0, audit d'intégration v15.728 🟠3).
 import { _dgVerseMontant } from './gestion-dg-impayes.js';
+import { estCoordonnee } from './bail-modifications.js';
 
 const _nr = (s) => String(s == null ? '' : s).trim().toLowerCase();
 const _ymd = (iso) => String(iso == null ? '' : iso).slice(0, 10);
@@ -324,7 +325,8 @@ export function construireHistoriqueBail(input) {
     if (!e || e._deleted || e.type !== 'modification' || e.source === 'auto' || e.source === 'avenant' || _nr(String(e.ref || '').split('@@')[0]) !== want) continue;
     // `vie` (journal AUTOMATIQUE, chantier clôture/relocation) : départ, dépôt de garantie, IRL, pièces
     // de signature… ont déjà leur propre trace (assistant de départ, barème, bailEvents) → pas de carte.
-    const changements = (e.changements || []).filter((ch) => ch && !ch.fin && !ch.vie);
+    // Coordonnées du locataire (téléphone, e-mail) : pas des clauses du contrat (v15.804), même sur les entrées d'avant le marqueur `vie`.
+    const changements = (e.changements || []).filter((ch) => ch && !ch.fin && !ch.vie && !estCoordonnee(ch.champ));
     if (!changements.length) continue;
     const c = _byBailDebut(e.bailDebut) || _byRange(e.date) || chapitres[0];
     if (!c) continue;

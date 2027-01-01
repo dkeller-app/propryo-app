@@ -18009,7 +18009,7 @@ function _buildDdtRecapHTML(log) {
       </div>
 
       <div style="margin-top:14px;font-size:10px;color:#999;text-align:right">
-        Propryo v15.802 — Récap diagnostics généré automatiquement le ${escHtml(todayStr)}
+        Propryo v15.804 — Récap diagnostics généré automatiquement le ${escHtml(todayStr)}
       </div>
     </div>`;
 }
@@ -20132,6 +20132,72 @@ function _logFicheReprendreCandidat(ref){
     }, 0);
   }catch(e){ if(typeof go === 'function') go('candidats'); }
 }
+// COORDONNÉES DU LOCATAIRE (Didier 31/12) — « je veux modifier coordonnées, pas modifier le bail » : e-mail et téléphone
+// se changent sur place, depuis la carte « Bail en cours », sans ouvrir le bail. Ce ne sont pas des clauses du contrat :
+// sur un bail signé verrouillé, le changement part au journal automatique (marqué `vie`, jamais compté comme une
+// modification du bail signé) et est réappliqué au chargement. Une signature à distance en cours : on prévient, sans bloquer.
+function _coordSignatureEnCours(bail){
+  var rs=bail&&bail.signatures&&bail.signatures.remoteSession;
+  if(!rs||rs.status==='completed') return false;
+  return (Array.isArray(rs.signers)?rs.signers:[]).some(function(s){ return s&&!s.signedAt; });
+}
+function _coordOuvrir(ref){
+  var bail=DB.baux&&DB.baux[ref]; var box=el('logf-coord-edit');
+  if(!bail||!box) return;
+  var locs=Array.isArray(bail.locataires)&&bail.locataires.length?bail.locataires:[{nom:bail.nom||'',email:bail.email||'',tel:bail.tel||''}];
+  var rq=_lyQ(ref);
+  box.innerHTML='<div class="logf-coord-h">Coordonnées du locataire'+(locs.length>1?'s':'')+'</div>'
+    +locs.map(function(l,i){
+      var nom=escHtml(((l.civilite?l.civilite+' ':'')+(l.nom||'')).trim()||('Locataire '+(i+1)));
+      return '<div class="logf-coord-loc">'+(locs.length>1?'<div class="logf-coord-nom">'+nom+'</div>':'')
+        +'<div class="logf-coord-grid">'
+        +'<label class="logf-coord-f"><span>E-mail</span><input class="inp" type="email" inputmode="email" autocomplete="off" id="logf-coord-email-'+i+'" value="'+escHtml(l.email||'')+'" aria-label="E-mail de '+nom+'"></label>'
+        +'<label class="logf-coord-f"><span>Téléphone</span><input class="inp" type="tel" inputmode="tel" autocomplete="off" id="logf-coord-tel-'+i+'" value="'+escHtml(l.tel||'')+'" aria-label="Téléphone de '+nom+'"></label>'
+        +'</div></div>';
+    }).join('')
+    +'<p class="logf-coord-hint">Le bail signé ne change pas : ce ne sont pas des clauses du contrat.</p>'
+    +(_coordSignatureEnCours(bail)?'<p class="logf-coord-warn">Signature à distance en cours : elle continue d\'utiliser l\'adresse donnée à son lancement.</p>':'')
+    +'<div class="logf-coord-btns"><button type="button" class="btn bs" onclick="_coordFermer()">Annuler</button>'
+    +'<button type="button" class="btn bp" onclick="_coordEnregistrer(\''+rq+'\')">Enregistrer</button></div>';
+  box.hidden=false;
+  var f=el('logf-coord-email-0'); if(f){ try{ box.scrollIntoView({behavior:'smooth',block:'nearest'}); }catch(e){} f.focus(); }
+}
+function _coordFermer(){ var box=el('logf-coord-edit'); if(box){ box.hidden=true; box.innerHTML=''; } }
+function _coordEnregistrer(ref){
+  var bail=DB.baux&&DB.baux[ref]; if(!bail) return;
+  if(typeof _appReadOnly!=='undefined'&&_appReadOnly){ showToast('Lecture seule : rien n\'a été modifié.','warn'); return; }
+  var multi=Array.isArray(bail.locataires)&&bail.locataires.length;
+  var locs=multi?bail.locataires:[bail];
+  var chg=[], mailChange=false, douteux=[];
+  locs.forEach(function(l,i){
+    var ie=el('logf-coord-email-'+i), it=el('logf-coord-tel-'+i); if(!ie||!it) return;
+    var em=ie.value.trim(), tl=it.value.trim();
+    if(em!==String(l.email||'')){ chg.push({i:i,k:'email',v:em}); mailChange=true; if(em&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) douteux.push(em); }
+    if(tl!==String(l.tel||'')) chg.push({i:i,k:'tel',v:tl});
+  });
+  if(!chg.length){ _coordFermer(); showToast('Rien à modifier.','info'); return; }
+  // Jamais bloquer : une adresse qui ne ressemble pas à un e-mail est signalée, l'utilisateur décide.
+  if(douteux.length&&!confirm2('Cette adresse ne ressemble pas à un e-mail : '+douteux.join(', ')+'\n\nLes e-mails (invitations, codes, quittances) risquent de ne pas arriver.\n\nEnregistrer quand même ?')) return;
+  if(mailChange&&_coordSignatureEnCours(bail)&&!confirm2('Une signature à distance est en cours : elle continue d\'utiliser l\'adresse donnée à son lancement.\n\nEnregistrer quand même la nouvelle adresse dans la fiche ?')) return;
+  var log=(DB.logements||[]).find(function(x){ return x.ref===ref; });
+  // État d'avant, pour tout remettre si l'écriture est refusée (hors ligne, stockage plein) : jamais un « enregistré » sur
+  // des données restées en mémoire (même règle que saveBail, audit v15.804).
+  var snapBail=JSON.parse(JSON.stringify(bail)), snapLog=log?JSON.parse(JSON.stringify(log)):null, logIdx=log?DB.logements.indexOf(log):-1;
+  chg.forEach(function(c){ locs[c.i][c.k]=c.v; });
+  if(log&&locs[0]){ log.tel=locs[0].tel||''; log.mail=locs[0].email||''; if(typeof _stamp==='function') _stamp(log); }
+  if(typeof _stamp==='function') _stamp(bail);
+  var ok; try{ ok=saveDB({ quoi:'bail-coordonnees' }); }catch(e){ console.warn('[coordonnées] saveDB', e); ok=false; }
+  if(ok===false){
+    DB.baux[ref]=snapBail; if(snapLog&&logIdx>=0) DB.logements[logIdx]=snapLog;
+    if(typeof _undoOnSaveDBSuccess==='function') _undoOnSaveDBSuccess();
+    showToast('Coordonnées NON enregistrées : la sauvegarde a échoué, rien n\'a été modifié. '+(window.__immoHorsLigne?'Hors ligne : réessayer une fois la connexion rétablie.':'Stockage indisponible ou plein.'),'err',9000);
+    return;
+  }
+  if(typeof _auditLog==='function') _auditLog('update','bail',ref,ref+' : coordonnées du locataire modifiées ('+chg.map(function(c){ return c.k==='email'?'e-mail':'téléphone'; }).filter(function(x,i,a){ return a.indexOf(x)===i; }).join(', ')+')');
+  _coordFermer();
+  showToast('Coordonnées enregistrées.','ok');
+  try{ if(typeof _refreshAfterMutation==='function') _refreshAfterMutation(); else rLogFiche(); }catch(e){}
+}
 function rLogFiche() {
   const wrap = el('log-fiche-content'); if(!wrap) return;
   try{ if(_isPhone()) _ensureLogFichePhCss(); }catch(e){}
@@ -20384,6 +20450,7 @@ function _renderLogFichePanelBail(log, bail, ref) {
           <!-- v15.249 B6 (D-B5) : ligne « Régime fiscal » retirée de l'affichage (donnée conservée mais non surfacée). -->
           ${bail.notes?`<div class="logf-row logf-row-more" style="grid-column:1/-1"><span class="logf-label">Notes du bail</span><span class="logf-value" style="font-style:italic;font-weight:400;text-align:left">${escHtml(bail.notes)}</span></div>`:''}
         </div>
+        <div id="logf-coord-edit" class="logf-coord-edit" hidden></div>
         ${_isPhone() ? `
         <!-- TÉLÉPHONE — 4 actions carrées du bail (maquettes FICHE-LOGEMENT-2T / LIVE) :
              Quittance · Voir bail · EDL · Réviser, branchées sur les fonctions existantes.
@@ -20396,6 +20463,7 @@ function _renderLogFichePanelBail(log, bail, ref) {
         </div>
         <div class="logf-bail-actions" style="margin-top:9px">
           ${(bail.signatures&&bail.signatures.remoteSession)?_renderRemoteSignBadge(bail,refSafe):((!complet)?`<button class="btn bs bb" onclick="openBailSignatureFlow('${refSafe}')" style="background:#16a34a;color:#fff" title="Signer le bail : présentiel, à distance, ou les deux — chacun son tour"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" style="vertical-align:-2px;margin-right:4px"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>Signer le bail</button>`:'')}
+          <button class="btn bs bb" onclick="_coordOuvrir('${refSafe}')" title="Modifier l'e-mail et le téléphone du locataire, sans toucher au bail signé">${_uiIcon('edit')} Modifier les coordonnées</button>
           <button class="btn bs bb" onclick="openBailMenu(event,'${refSafe}',true)" title="Plus d'actions (Modifier · Aperçu · Garant · Réinitialiser · Clôturer · Supprimer · PDF · Partager)" aria-label="Plus d'actions" style="font-weight:700"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" style="vertical-align:-2px;margin-right:4px"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>Plus</button>
         </div>
         ` : `
@@ -20405,6 +20473,7 @@ function _renderLogFichePanelBail(log, bail, ref) {
           ${(bail.signatures&&bail.signatures.mode==='externe')?(_bailScanExterne(ref,bail)?`<button class="btn bs bb" onclick="_bailScanExterneOuvrir('${refSafe}')" style="background:#0ea5e9;color:#fff" title="Ouvrir le bail signé hors Propryo">${_uiIcon('doc')} Bail signé</button>`:`<button class="btn bs bb" onclick="_bailScanExterneChoisir('${refSafe}')" title="Ajouter le bail signé, PDF ou photo (facultatif)">${_uiIcon('doc')} Ajouter le bail signé</button>`):''}
           ${(bail.signatures&&bail.signatures.cloudPdfKey&&!(bail.signatures.remoteSession&&bail.signatures.remoteSession.status==='completed'))?`<button class="btn bs bb" onclick="_openCloudBailPdf('${refSafe}')" style="background:#0ea5e9;color:#fff" title="Ouvrir le PDF du bail signé">${_uiIcon('doc')} PDF du bail</button>`:''}
           ${(complet&&bail.signatures&&bail.signatures.cloudPdfKey)?`<button class="btn bs bb" onclick="_openBailPdfShareModal('${refSafe}')" style="background:#7c3aed;color:#fff" title="Partager le PDF signé (Copier / Email / SMS / WhatsApp / QR)">${_uiIcon('share')} Partager le PDF signé</button>`:''}
+          <button class="btn bs bb" onclick="_coordOuvrir('${refSafe}')" title="Modifier l'e-mail et le téléphone du locataire, sans toucher au bail signé">${_uiIcon('edit')} Modifier les coordonnées</button>
           <button class="btn bs bb" onclick="openBailMenu(event,'${refSafe}',true)" title="Plus d'actions (Modifier · Aperçu · Garant · Réinitialiser · Clôturer · Supprimer)" aria-label="Plus d'actions" style="font-weight:700">⋯ Plus</button>
         </div>
         `}

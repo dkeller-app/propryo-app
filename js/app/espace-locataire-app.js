@@ -354,8 +354,9 @@ async function partagerLien(jeton, nom, email, bienLabel, accesId) {
     })
   }
 }
-async function partagerInvitation(lien, jeton, nom, email, bienLabel, accesId, r) {
+async function partagerInvitation(lien, jeton, nom, email, bienLabel, accesId, r, raison) {
   let info = '<b>Lien affiché une seule fois.</b> Il sert une seule fois, pendant 30 jours, à créer l\'accès ; ensuite, connexion par un code reçu par e-mail. Lien perdu : « Renvoyer l\'invitation » (le précédent cesse de fonctionner).'
+  if (raison) info = '<b>E-mail non envoyé : ' + esc(raison) + '.</b> Transmettre ce lien au locataire. ' + info
   if (r.emails && accesId) {
     const ok = await notifier('invitation_compte', accesId, { jeton })
     if (ok) info = 'Invitation envoyée par e-mail à l\'adresse du bail. ' + info
@@ -615,12 +616,21 @@ async function televerserGenere(blob, t, cle) {
 // `etatL` : verdict du moteur pour le lot (etatLot). Une quittance n'est souhaitée que si son mois n'est PAS « non soldé »
 // (art. 21 : jamais de quittance pour un mois non payé en entier, même émise à la main « sans paiement constaté ») ;
 // moteur absent → aucune quittance publiée (rien ne peut être vérifié).
+// « Bail signé » n'est publié qu'une fois signé PAR TOUS (essai 27/12 : publié dès la signature du bailleur seul, avant celle
+// des locataires). Règle commune (BailSignatureEtat.conclu : pas « bailleur seul ») ET aucune signature à distance en cours
+// (une session ouverte vaut encore « conclu » pour le mode « avec-locataire »). Module absent → rien n'est publié.
+function bailSigneParTous(bail) {
+  const B = W.BailSignatureEtat
+  if (!B || typeof B.etatSignatureBail !== 'function' || !B.etatSignatureBail(bail).conclu) return false
+  const rs = bail && bail.signatures && bail.signatures.remoteSession
+  return !(rs && rs.status && rs.status !== 'completed')
+}
 function souhaites(t, emisLe, etatL) {
   const D = db() || {}, out = []
   const log = logDe(t.ref), entNom = entNomDe(t.bail, log)
   const fin = (finOcc(t.bail, t.archive) || '').slice(0, 10) || null
   const sig = t.bail.signatures || {}
-  if (sig.signedAt && sig.cloudPdfKey) out.push({ cle: 'bail:signe', type_doc: 'bail', titre: 'Bail signé', date_doc: jour(sig.signedAt), storage_path: cheminComplet(sig.cloudPdfKey, entNom) })
+  if (bailSigneParTous(t.bail) && sig.cloudPdfKey) out.push({ cle: 'bail:signe', type_doc: 'bail', titre: 'Bail signé', date_doc: jour(sig.signedAt), storage_path: cheminComplet(sig.cloudPdfKey, entNom) })
   for (const av of D.baux_evenements || []) {
     if (!vivant(av) || av.type !== 'avenant' || av.statut !== 'signe') continue
     if (String(av.ref || '').split('@@')[0] !== t.ref || (jour(av.bailDebut) || null) !== t.debut) continue
@@ -898,15 +908,28 @@ async function avisDocument(row, accesLoc) {
 }
 // E-mail par le relais : le destinataire et le nom du bailleur sont lus EN BASE par le relais (el_acces_contact),
 // jamais envoyés d'ici ; l'invitation transmet le seul jeton (le relais reconstruit le lien sur son origine).
+// Raison du DERNIER e-mail non envoyé, en clair pour le propriétaire (audit 27/12 : l'app affichait le lien sans dire pourquoi).
+let _raisonNonEnvoi = ''
+const RAISONS_NON_ENVOI = {
+  limite: 'limite d\'envois atteinte pour ce locataire (3 par heure, 10 par jour) : transmettre ce lien, ou renvoyer plus tard',
+  quota: 'plafond quotidien des e-mails Propryo atteint : transmettre ce lien',
+  sans_email: 'aucune adresse e-mail pour ce locataire dans le bail',
+  interdit: 'droit insuffisant ou invitation remplacée entre-temps',
+  eteint: 'envoi des e-mails désactivé',
+}
 async function notifier(type, accesId, data) {
+  _raisonNonEnvoi = ''
   try {
-    const r0 = await etatRelais(); if (!r0.emails) return false
-    const cfg = G('_relayCfg') ? W._relayCfg() : null; if (!cfg) return false
-    const jwt = await cfg.getToken(); if (!jwt) return false
+    const r0 = await etatRelais(); if (!r0.emails) { _raisonNonEnvoi = RAISONS_NON_ENVOI.eteint; return false }
+    const cfg = G('_relayCfg') ? W._relayCfg() : null; if (!cfg) { _raisonNonEnvoi = 'service de signature non configuré'; return false }
+    const jwt = await cfg.getToken(); if (!jwt) { _raisonNonEnvoi = 'connexion perdue : se reconnecter'; return false }
     const r = await fetch(cfg.base + '/el/notifier', { method: 'POST', headers: { Authorization: 'Bearer ' + jwt, 'Content-Type': 'application/json' },
       body: JSON.stringify({ type, acces_id: accesId, ...(data || {}) }) })
-    return r.ok && (await r.json()).envoye === true
-  } catch (e) { return false }
+    let j = {}; try { j = await r.json() } catch (_) { j = {} }
+    if (r.ok && j.envoye === true) return true
+    _raisonNonEnvoi = RAISONS_NON_ENVOI[j.raison || j.erreur] || 'service d\'e-mail indisponible pour le moment'
+    return false
+  } catch (e) { _raisonNonEnvoi = 'pas de connexion au service de signature'; return false }
 }
 
 // ─────────────────────────── Import des signalements (D11) ───────────────────────────
@@ -1045,7 +1068,9 @@ async function declarerAuRelais(rs, rang, accesId) {
   const r = await fetch(base + '/api/sessions/' + rs.sessionId + '/acces', { method: 'POST', headers: { 'X-Owner-Token': rs.ownerToken, 'Content-Type': 'application/json' }, body: JSON.stringify({ idx: rang, acces_id: accesId }) })
   if (!r.ok) throw new Error('relais ' + r.status)
 }
-async function preparerUnLocataire(ref, bail, rs, s, rang, dejaPris) {
+// `avecEmail` faux (0072) : locataire qui signera PLUS TARD — accès créé et rattaché à la session, AUCUN e-mail maintenant ;
+// le relais lui enverra « C'est à votre tour » (avec une invitation neuve s'il n'a pas de compte) quand ce sera son tour.
+async function preparerUnLocataire(ref, bail, rs, s, rang, dejaPris, avecEmail = true) {
   const log = logDe(String(ref).split('@@')[0])
   const bid = bailId(ref, bail), debut = jour(bail.debut) || null
   const locs = locatairesDuBail(bail, log)
@@ -1066,7 +1091,7 @@ async function preparerUnLocataire(ref, bail, rs, s, rang, dejaPris) {
     jeton = EL.nouveauJeton()
     const id = await API().rpc('elc_inviter', { p_bail_id: bid, p_rang: rangBail, p_nom: nom, p_jeton_sha256: await EL.empreinteJeton(jeton) })
     x = { id }
-  } else if (!(st && st.compte) || x.revoque_le) {
+  } else if ((avecEmail && !(st && st.compte)) || x.revoque_le) {
     jeton = EL.nouveauJeton()
     await API().rpc('elc_reinviter', { p_acces_id: x.id, p_jeton_sha256: await EL.empreinteJeton(jeton) })
   }
@@ -1074,30 +1099,38 @@ async function preparerUnLocataire(ref, bail, rs, s, rang, dejaPris) {
   await API().rpc('elc_signature_poser', { p_acces_id: x.id, p_session_id: rs.sessionId, p_rang: rang })
   await declarerAuRelais(rs, rang, x.id)
   s = { ...s, nom }
+  const email = emailDe(locationDe(x) || { ref, bail }, s.nom)
+  if (!avecEmail) return { accesId: x.id, nom: s.nom, jeton: null, envoye: false, differe: true, email }
   const envoye = jeton ? await notifier('invitation_signature', x.id, { jeton }) : await notifier('signature', x.id, {})
-  return { accesId: x.id, nom: s.nom, jeton, envoye, email: emailDe(locationDe(x) || { ref, bail }, s.nom) }
+  return { accesId: x.id, nom: s.nom, jeton, envoye, raison: envoye ? '' : _raisonNonEnvoi, email }
 }
+// Signataire dont c'est le tour : le premier, dans l'ordre de la session, qui n'a pas encore signé.
+const indexDuTour = (signers) => (signers || []).findIndex((x) => x && !x.signedAt && x.statut !== 'done')
 async function preparerSignature(ref, rs) {
   const bail = (db() || {}).baux && db().baux[ref]
   if (!bail || !rs || !(await comptesAllumes())) return []
   await rafraichir()
   const out = [], pris = new Set(), signers = rs.signers || []
+  // UN seul e-mail par locataire, au bon moment (Didier 27/12) : seul celui dont c'est le tour est invité maintenant.
+  const tour = indexDuTour(signers)
   for (let i = 0; i < signers.length; i++) {
     const s = signers[i]
     if (!s || s.role !== 'locataire') continue
-    const o = await preparerUnLocataire(ref, bail, rs, s, rangDansSession(s, i), pris)
+    const o = await preparerUnLocataire(ref, bail, rs, s, rangDansSession(s, i), pris, i === tour)
     if (!o.saute) out.push(o)
   }
   await rafraichir(); majBloc()
-  const nonEnvoye = out.find((o) => !o.envoye)
+  const invites = out.filter((o) => !o.differe), plusTard = out.filter((o) => o.differe)
+  const nonEnvoye = invites.find((o) => !o.envoye)
   if (nonEnvoye && nonEnvoye.jeton) {
     const cfg = G('_relayCfg') ? W._relayCfg() : null
     const lien = cfg ? EL.lienEspace(cfg.base, nonEnvoye.jeton) : null
     const log = logDe(String(ref).split('@@')[0])
-    if (lien) await partagerInvitation(lien, nonEnvoye.jeton, nonEnvoye.nom, nonEnvoye.email, (log && (log.adr || log.ref)) || ref, null, { emails: false })
-  }
-  if (out.length && !nonEnvoye) toast(out.length > 1 ? 'Les locataires sont invités à signer depuis leur espace.' : 'Le locataire est invité à signer depuis son espace.', 'ok', 5000)
-  else if (out.filter((o) => !o.envoye).length > 1) toast('E-mails indisponibles : renvoyer l\'invitation des autres locataires depuis la fiche (Espace locataire).', 'warn', 8000)
+    if (lien) await partagerInvitation(lien, nonEnvoye.jeton, nonEnvoye.nom, nonEnvoye.email, (log && (log.adr || log.ref)) || ref, null, { emails: false }, nonEnvoye.raison)
+  } else if (nonEnvoye) toast('E-mail non envoyé à ' + nonEnvoye.nom + ' : ' + (nonEnvoye.raison || 'service indisponible') + '. Utiliser « Partager le lien » sur la fiche.', 'warn', 9000)
+  const suite = plusTard.length ? ' ' + plusTard.map((o) => o.nom).join(', ') + (plusTard.length > 1 ? ' recevront' : ' recevra') + ' un e-mail à son tour de signer.' : ''
+  if (invites.length && !nonEnvoye) toast(invites.map((o) => o.nom).join(', ') + ' : invitation à signer envoyée.' + suite, 'ok', 7000)
+  else if (!invites.length && plusTard.length) toast('Bail envoyé en signature.' + suite, 'ok', 7000)
   return out
 }
 // « Partager le lien » d'un locataire « compte » : rappel (compte actif) ou nouvelle invitation, jamais le lien /s.
@@ -1119,8 +1152,8 @@ async function _relancerSignature(ref, s, repli) {
     const cfg = G('_relayCfg') ? W._relayCfg() : null
     const lien = o.jeton && cfg ? EL.lienEspace(cfg.base, o.jeton) : null
     const log = logDe(String(ref).split('@@')[0])
-    if (lien) await partagerInvitation(lien, o.jeton, o.nom, o.email, (log && (log.adr || log.ref)) || ref, null, { emails: false })
-    else toast('E-mail indisponible : prévenir ' + o.nom + ' que le bail l\'attend dans son espace locataire.', 'warn', 7000)
+    if (lien) await partagerInvitation(lien, o.jeton, o.nom, o.email, (log && (log.adr || log.ref)) || ref, null, { emails: false }, o.raison)
+    else toast('E-mail non envoyé (' + (o.raison || 'service indisponible') + ') : prévenir ' + o.nom + ' que le bail l\'attend dans son espace locataire.', 'warn', 8000)
   } catch (e) { toast('Relance impossible : ' + (/même nom|introuvable/.test(e && e.message) ? e.message : 'droit insuffisant ou connexion perdue.'), 'err', 7000) }
 }
 
@@ -1152,4 +1185,4 @@ export function demarrer() {
 // Exposé pour les tests (fonctions sans effet de bord).
 export const _pourTests = { locatairesDuBail, importerSignalements, rafraichirAccueil, etat, blocHtml, DUREE_LECTURE_ACCES, unEnvoi, _dernierEnvoi,
   deposerQuittancesAuto, publierLocation, souhaites, documents, retirer, paramsQuittancesHtml, basculerQuittancesAuto, basculerQuittancesAutoGlobal,
-  apresEnregistrement, signatureArgent, demarrer: () => { _demarre = true; _sigArgent = signatureArgent() } }
+  apresEnregistrement, signatureArgent, preparerSignature, bailSigneParTous, indexDuTour, raisonNonEnvoi: () => _raisonNonEnvoi, demarrer: () => { _demarre = true; _sigArgent = signatureArgent() } }

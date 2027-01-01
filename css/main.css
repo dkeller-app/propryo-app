@@ -2370,27 +2370,51 @@ textarea.inp{resize:vertical;min-height:70px}
   #cats-list .cat-fam{flex:1 1 100% !important;max-width:none !important}
   #cats-list .cat-fam select{min-height:44px}
 }
-/* v13.11 — highlight des champs modifiés depuis la signature dans Modifier bail */
+/* Champs modifiés depuis la signature (« Modifier le bail ») — CORAIL PÂLE Propryo (Didier 31/12 : le jaune était illisible).
+   Variables du thème seulement : lisible en clair comme en sombre. La valeur signée s'affiche SOUS le champ, en texte normal. */
 .field-modified-since-sig,
 input.field-modified-since-sig,
 select.field-modified-since-sig,
 textarea.field-modified-since-sig{
-  background:#fef3c7 !important;
-  border-color:#f59e0b !important;
-  border-width:2px !important;
-  box-shadow:0 0 0 2px rgba(245,158,11,.15);
+  background:var(--acc-bg) !important;
+  border-color:var(--acc) !important;
+  box-shadow:inset 3px 0 0 var(--acc) !important;
 }
 .field-modified-badge{
-  display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;
-  padding:1px 6px;border-radius:8px;font-size:9px;font-weight:bold;margin-left:6px;
-  cursor:help;vertical-align:middle;white-space:nowrap;
+  display:block;flex-basis:100%;width:100%;margin-top:4px;
+  font-size:13px;font-weight:400;line-height:1.4;color:var(--t2);cursor:help;white-space:normal;
 }
-.field-modified-badge:hover{background:#fde68a}
+.field-modified-badge b{color:var(--t1);font-weight:600}
 #bail-form-diff-banner{
-  background:#fef3c7;border:2px solid #f59e0b;border-radius:6px;
-  padding:8px 12px;margin:0 0 12px;font-size:12px;color:#92400e;font-weight:bold;
+  background:var(--acc-bg);border-left:4px solid var(--acc);border-radius:8px;
+  padding:10px 12px;margin:0 0 12px;font-size:14px;line-height:1.45;color:var(--t1);font-weight:400;
 }
-#bail-form-diff-banner b{color:#7a3a05}
+#bail-form-diff-banner b{color:var(--acc2);font-weight:700}
+/* Coordonnées du locataire modifiées sur place, carte « Bail en cours » (31/12) */
+.logf-coord-edit{margin:12px 0 4px;padding:14px;background:var(--acc-bg);border:1px solid var(--acc-soft);border-radius:12px}
+.logf-coord-edit[hidden]{display:none}
+.logf-coord-h{font-weight:700;font-size:14px;color:var(--t1);margin:0 0 10px}
+.logf-coord-loc+.logf-coord-loc{margin-top:12px;padding-top:12px;border-top:1px solid var(--acc-soft)}
+.logf-coord-nom{font-weight:600;font-size:14px;color:var(--t1);margin:0 0 6px}
+.logf-coord-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:767px){.logf-coord-grid{grid-template-columns:1fr}}
+.logf-coord-f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--t2)}
+.logf-coord-f .inp{width:100%;min-height:44px;font-size:16px}
+.logf-coord-hint{font-size:13px;color:var(--t2);margin:10px 0 0;line-height:1.45}
+.logf-coord-warn{font-size:13px;color:var(--t1);margin:8px 0 0;line-height:1.45;padding-left:10px;border-left:3px solid var(--acc)}
+.logf-coord-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.logf-coord-btns .btn{min-height:44px}
+@media(max-width:767px){.logf-coord-btns .btn{flex:1 1 0;justify-content:center}}
+/* Proposition d'avenant (enregistrement d'un changement du contrat signé) */
+#ov-bail-avenant .bav-modal{max-width:520px;width:calc(100% - 24px)}
+#ov-bail-avenant .bav-liste{background:var(--acc-bg);border-left:4px solid var(--acc);border-radius:8px;padding:10px 12px 10px 28px;margin:0 0 12px;font-size:14px;line-height:1.5;color:var(--t1)}
+#ov-bail-avenant .bav-liste b{color:var(--acc2)}
+#ov-bail-avenant .bav-txt{font-size:14px;line-height:1.5;color:var(--t2);margin:0 0 10px}
+#ov-bail-avenant .bav-txt b{color:var(--t1)}
+#ov-bail-avenant .bav-btns{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+#ov-bail-avenant .bav-btns .btn{min-height:46px;justify-content:center;width:100%;white-space:normal;text-align:center}
+#ov-bail-avenant .bav-annuler{background:none;border:0;color:var(--t2);box-shadow:none}
+#ov-bail-avenant .bav-note{font-size:13px;line-height:1.45;color:var(--t3);margin:12px 0 0}
 
 /* ── TABLES ───────────────────────────────────────────────── */
 .tbl-wrap{overflow-x:auto;border-radius:var(--rl);border:1px solid var(--bor);box-shadow:var(--shadow)}
